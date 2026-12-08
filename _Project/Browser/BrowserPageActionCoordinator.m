@@ -59,6 +59,55 @@ static UIColor *BrowserPageActionTextColor(void) {
     return [self.host browserPageActionCoordinatorCreateNewTabWithRequest:request];
 }
 
+- (NSString *)commitEditableValueJavaScriptForText:(NSString *)text submitForm:(BOOL)submitForm {
+    NSString *escapedText = [self.domInteractionService javaScriptEscapedString:text];
+    NSString *submitSnippet = submitForm
+        ? @"if (target.form) {"
+           "if (typeof target.form.requestSubmit === 'function') { target.form.requestSubmit(); }"
+           "else { target.form.submit(); }"
+           "}"
+        : @"";
+    return [NSString stringWithFormat:
+            @"var target = browserEditableTarget();"
+             "if (!target) { return 'false'; }"
+             "try { if (typeof target.focus === 'function') { target.focus(); } } catch (error) {}"
+             "var value = '%@';"
+             "if (typeof target.value !== 'undefined') {"
+                 "var proto = Object.getPrototypeOf(target);"
+                 "var descriptor = null;"
+                 "while (proto && !descriptor) {"
+                     "descriptor = Object.getOwnPropertyDescriptor(proto, 'value');"
+                     "proto = Object.getPrototypeOf(proto);"
+                 "}"
+                 "if (descriptor && typeof descriptor.set === 'function') {"
+                     "descriptor.set.call(target, value);"
+                 "} else {"
+                     "target.value = value;"
+                 "}"
+             "} else {"
+                 "target.textContent = value;"
+             "}"
+             "if (target.dispatchEvent) {"
+                 "var inputEvent;"
+                 "try {"
+                     "inputEvent = new InputEvent('input', {"
+                         "bubbles: true,"
+                         "composed: true,"
+                         "data: value || null,"
+                         "inputType: value ? 'insertText' : 'deleteContentBackward'"
+                     "});"
+                 "} catch (error) {"
+                     "inputEvent = new Event('input', { bubbles: true, composed: true });"
+                 "}"
+                 "target.dispatchEvent(inputEvent);"
+                 "target.dispatchEvent(new Event('change', { bubbles: true, composed: true }));"
+             "}"
+             "%@"
+             "return 'true';",
+            escapedText,
+            submitSnippet];
+}
+
 - (void)presentEditableFieldPromptForFieldType:(NSString *)fieldType
                                          point:(CGPoint)point
                                        webView:(BrowserWebView *)webView {
@@ -119,36 +168,19 @@ static UIColor *BrowserPageActionTextColor(void) {
                                                            style:UIAlertActionStyleDefault
                                                          handler:^(__unused UIAlertAction *action) {
         UITextField *inputTextField = alertController.textFields.firstObject;
-        NSString *escapedText = [weakSelf.domInteractionService javaScriptEscapedString:inputTextField.text];
+        NSString *script = [weakSelf commitEditableValueJavaScriptForText:inputTextField.text submitForm:YES];
         [weakSelf.domInteractionService evaluateEditableElementJavaScriptAtPoint:point
                                                                          webView:webView
-                                                                            body:[NSString stringWithFormat:@"var target = browserEditableTarget();"
-                                                                                  "if (!target) { return 'false'; }"
-                                                                                  "if (typeof target.value !== 'undefined') { target.value = '%@'; }"
-                                                                                  "else { target.textContent = '%@'; }"
-                                                                                  "if (target.dispatchEvent) {"
-                                                                                      "target.dispatchEvent(new Event('input', { bubbles: true }));"
-                                                                                      "target.dispatchEvent(new Event('change', { bubbles: true }));"
-                                                                                  "}"
-                                                                                  "if (target.form) { target.form.submit(); }"
-                                                                                  "return 'true';", escapedText, escapedText]];
+                                                                            body:script];
     }];
     UIAlertAction *doneAction = [UIAlertAction actionWithTitle:@"Done"
                                                          style:UIAlertActionStyleDefault
                                                        handler:^(__unused UIAlertAction *action) {
         UITextField *inputTextField = alertController.textFields.firstObject;
-        NSString *escapedText = [weakSelf.domInteractionService javaScriptEscapedString:inputTextField.text];
+        NSString *script = [weakSelf commitEditableValueJavaScriptForText:inputTextField.text submitForm:NO];
         [weakSelf.domInteractionService evaluateEditableElementJavaScriptAtPoint:point
                                                                          webView:webView
-                                                                            body:[NSString stringWithFormat:@"var target = browserEditableTarget();"
-                                                                                  "if (!target) { return 'false'; }"
-                                                                                  "if (typeof target.value !== 'undefined') { target.value = '%@'; }"
-                                                                                  "else { target.textContent = '%@'; }"
-                                                                                  "if (target.dispatchEvent) {"
-                                                                                      "target.dispatchEvent(new Event('input', { bubbles: true }));"
-                                                                                      "target.dispatchEvent(new Event('change', { bubbles: true }));"
-                                                                                  "}"
-                                                                                  "return 'true';", escapedText, escapedText]];
+                                                                            body:script];
     }];
     [alertController addAction:doneAction];
     if ([testedFormResponse isEqualToString:@"true"]) {
