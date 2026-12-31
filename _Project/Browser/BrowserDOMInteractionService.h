@@ -19,6 +19,7 @@ NS_ASSUME_NONNULL_BEGIN
 - (void)checkHoverAtWebViewPoint:(CGPoint)point
                        webView:(BrowserWebView *)webView
                     completion:(void (^)(BOOL interactive))completion;
+- (void)clickElementAtDOMPoint:(CGPoint)point webView:(BrowserWebView *)webView;
 - (NSString *)javaScriptEscapedString:(NSString *)string;
 - (NSDictionary *)videoInfoAtDOMPoint:(CGPoint)point
                                webView:(BrowserWebView *)webView;

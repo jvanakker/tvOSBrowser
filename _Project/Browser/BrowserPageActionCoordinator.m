@@ -219,30 +219,7 @@ static UIColor *BrowserPageActionTextColor(void) {
                                                                                                 "if (tagName === 'textarea' || target.isContentEditable) { return 'text'; }"
                                                                                                 "if (tagName === 'input' && !type) { return 'text'; }"
                                                                                                 "return type;"];
-    [self.domInteractionService evaluateResolvedElementJavaScriptAtPoint:point
-                                                                 webView:webView
-                                                                    body:@"var target = editableElement || interactiveElement || resolvedElement;"
-                                                                         "if (!target) { return 'false'; }"
-                                                                         "try { if (target.focus) { target.focus(); } } catch (error) {}"
-                                                                         "function dispatchPointerLikeEvent(type, constructorName) {"
-                                                                             "try {"
-                                                                                 "var Constructor = window[constructorName];"
-                                                                                 "if (Constructor) {"
-                                                                                     "var event = new Constructor(type, { bubbles: true, cancelable: true, composed: true, view: window, clientX: x, clientY: y, screenX: x, screenY: y, button: 0, buttons: 1, pointerType: 'mouse' });"
-                                                                                     "return target.dispatchEvent(event);"
-                                                                                 "}"
-                                                                             "} catch (error) {}"
-                                                                             "var mouseEvent = document.createEvent('MouseEvents');"
-                                                                             "mouseEvent.initMouseEvent(type, true, true, window, 1, x, y, x, y, false, false, false, false, 0, null);"
-                                                                             "return target.dispatchEvent(mouseEvent);"
-                                                                         "}"
-                                                                         "dispatchPointerLikeEvent('pointerdown', 'PointerEvent');"
-                                                                         "dispatchPointerLikeEvent('mousedown', 'MouseEvent');"
-                                                                         "dispatchPointerLikeEvent('pointerup', 'PointerEvent');"
-                                                                         "dispatchPointerLikeEvent('mouseup', 'MouseEvent');"
-                                                                         "if (typeof target.click === 'function') { target.click(); }"
-                                                                         "else { dispatchPointerLikeEvent('click', 'MouseEvent'); }"
-                                                                         "return 'true';"];
+    [self.domInteractionService clickElementAtDOMPoint:point webView:webView];
     fieldType = fieldType.lowercaseString;
     if ([fieldType isEqualToString:@"date"] ||
         [fieldType isEqualToString:@"datetime"] ||

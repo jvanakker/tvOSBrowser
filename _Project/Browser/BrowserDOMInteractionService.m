@@ -5,6 +5,33 @@
 static NSString * const kInteractiveElementSelector = @"a, button, input, textarea, select, option, label, summary, [role='button'], [onclick], [tabindex]";
 static NSString * const kEditableElementSelector = @"input, textarea, select, [contenteditable='true'], [contenteditable=''], [contenteditable]";
 
+static NSString * const kPointerEventScript =
+    @"function dispatchPointerEvent(target, type, buttons, related) {"
+        "if (!target) return;"
+        "var view = target.ownerDocument.defaultView;"
+        "if (!view) return;"
+        "var pointer = type.indexOf('pointer') === 0;"
+        "var Constructor = pointer ? view.PointerEvent : view.MouseEvent;"
+        "if (!Constructor) return;"
+        "var options = { bubbles: true, cancelable: true, composed: true, view: view,"
+            "clientX: eventX, clientY: eventY, screenX: x, screenY: y, buttons: buttons,"
+            "button: pointer && type !== 'pointerdown' && type !== 'pointerup' ? -1 : 0,"
+            "pointerId: 1, pointerType: 'mouse', isPrimary: true, detail: type === 'click' ? 1 : 0,"
+            "relatedTarget: related && related.ownerDocument === target.ownerDocument ? related : null };"
+        "target.dispatchEvent(new Constructor(type, options));"
+    "}";
+
+static NSString * const kClickScript =
+    @"function dispatchClick(target, focusTarget) {"
+        "if (!target || (focusTarget.matches && focusTarget.matches(':disabled'))) return;"
+        "try { if (focusTarget.focus) focusTarget.focus(); } catch (error) {}"
+        "dispatchPointerEvent(target, 'pointerdown', 1);"
+        "dispatchPointerEvent(target, 'mousedown', 1);"
+        "dispatchPointerEvent(target, 'pointerup', 0);"
+        "dispatchPointerEvent(target, 'mouseup', 0);"
+        "dispatchPointerEvent(target, 'click', 0);"
+    "}";
+
 @implementation BrowserDOMInteractionService
 
 - (CGPoint)DOMPointForCursorOrigin:(CGPoint)cursorOrigin
@@ -39,6 +66,8 @@ static NSString * const kEditableElementSelector = @"input, textarea, select, [c
                             "x /= scale; y /= scale;"
                         "}"
                         "x = Math.round(x); y = Math.round(y);"
+                        // Keep page coordinates for hit testing and frame-local coordinates for events.
+                        "var eventX = x, eventY = y;"
                         "var interactiveSelector=\"%@\";"
                         "var editableSelector=\"%@\";"
                         "function resolveElement(root, px, py) {"
@@ -57,8 +86,13 @@ static NSString * const kEditableElementSelector = @"input, textarea, select, [c
                                     "try {"
                                         "var frameRect = element.getBoundingClientRect();"
                                         "var frameDocument = element.contentDocument;"
-                                        "var frameElement = resolveElement(frameDocument, px - frameRect.left, py - frameRect.top);"
+                                        "var frameX = px - frameRect.left - element.clientLeft;"
+                                        "var frameY = py - frameRect.top - element.clientTop;"
+                                        "var frameElement = resolveElement(frameDocument, frameX, frameY);"
                                         "if (frameElement) {"
+                                            "if (frameElement.ownerDocument === frameDocument) {"
+                                                "eventX = frameX; eventY = frameY;"
+                                            "}"
                                             "element = frameElement;"
                                             "continue;"
                                         "}"
@@ -140,12 +174,30 @@ static NSString * const kEditableElementSelector = @"input, textarea, select, [c
 - (void)checkHoverAtWebViewPoint:(CGPoint)point
                        webView:(BrowserWebView *)webView
                     completion:(void (^)(BOOL interactive))completion {
+    NSString *body = [kPointerEventScript stringByAppendingString:
+        @"var previous = window.__browserHoveredElement;"
+         "if (previous !== resolvedElement) {"
+             "dispatchPointerEvent(previous, 'pointerout', 0, resolvedElement);"
+             "dispatchPointerEvent(previous, 'mouseout', 0, resolvedElement);"
+             "dispatchPointerEvent(resolvedElement, 'pointerover', 0, previous);"
+             "dispatchPointerEvent(resolvedElement, 'mouseover', 0, previous);"
+             "window.__browserHoveredElement = resolvedElement;"
+         "}"
+         "dispatchPointerEvent(resolvedElement, 'pointermove', 0);"
+         "dispatchPointerEvent(resolvedElement, 'mousemove', 0);"
+         "return interactiveElement ? 'true' : 'false';"];
     NSString *script = [self resolvedElementScriptAtPoint:point
                                             webViewWidth:CGRectGetWidth(webView.frame)
-                                                    body:@"return interactiveElement ? 'true' : 'false';"];
+                                                    body:body];
     [webView evaluateJavaScript:script completion:^(NSString *result) {
         completion([result isEqualToString:@"true"]);
     }];
+}
+
+- (void)clickElementAtDOMPoint:(CGPoint)point webView:(BrowserWebView *)webView {
+    NSString *body = [NSString stringWithFormat:@"%@%@%@", kPointerEventScript, kClickScript,
+                      @"dispatchClick(resolvedElement, editableElement || interactiveElement || resolvedElement);"];
+    [self evaluateResolvedElementJavaScriptAtPoint:point webView:webView body:body];
 }
 
 - (NSString *)javaScriptEscapedString:(NSString *)string {
@@ -585,9 +637,9 @@ static NSString * const kEditableElementSelector = @"input, textarea, select, [c
     }
 
     NSTimeInterval effectiveTimeout = timeout > 0.0 ? timeout : 1.5;
-    [self evaluateResolvedElementJavaScriptAtPoint:point
-                                           webView:webView
-                                              body:@"function browserMatchesVideoIntent(element) {"
+    NSString *activationScript = [NSString stringWithFormat:
+                                  @"%@%@"
+                                               "function browserMatchesVideoIntent(element) {"
                                                    "if (!element) { return false; }"
                                                    "if (browserLooksLikeDismissControl(element)) { return false; }"
                                                    "var value = ["
@@ -672,30 +724,11 @@ static NSString * const kEditableElementSelector = @"input, textarea, select, [c
                                                    "}"
                                                    "return interactiveElement || resolvedElement || null;"
                                                "}"
-                                               "function dispatchPointerLikeEvent(target, type, constructorName) {"
-                                                   "if (!target) { return; }"
-                                                   "try {"
-                                                       "var Constructor = window[constructorName];"
-                                                       "if (Constructor) {"
-                                                           "var event = new Constructor(type, { bubbles: true, cancelable: true, composed: true, view: window, clientX: x, clientY: y, screenX: x, screenY: y, button: 0, buttons: 1, pointerType: 'mouse' });"
-                                                           "target.dispatchEvent(event);"
-                                                           "return;"
-                                                       "}"
-                                                   "} catch (error) {}"
-                                                   "var mouseEvent = document.createEvent('MouseEvents');"
-                                                   "mouseEvent.initMouseEvent(type, true, true, window, 1, x, y, x, y, false, false, false, false, 0, null);"
-                                                   "target.dispatchEvent(mouseEvent);"
-                                               "}"
                                                "var target = browserActivationTarget();"
                                                "if (!target) { return 'no-target'; }"
-                                               "try { if (target.focus) { target.focus(); } } catch (error) {}"
-                                               "dispatchPointerLikeEvent(target, 'pointerdown', 'PointerEvent');"
-                                               "dispatchPointerLikeEvent(target, 'mousedown', 'MouseEvent');"
-                                               "dispatchPointerLikeEvent(target, 'pointerup', 'PointerEvent');"
-                                               "dispatchPointerLikeEvent(target, 'mouseup', 'MouseEvent');"
-                                               "if (typeof target.click === 'function') { target.click(); }"
-                                               "else { dispatchPointerLikeEvent(target, 'click', 'MouseEvent'); }"
-                                               "return 'clicked';"];
+                                               "dispatchClick(target, target);"
+                                               "return 'clicked';", kPointerEventScript, kClickScript];
+    [self evaluateResolvedElementJavaScriptAtPoint:point webView:webView body:activationScript];
 
     NSDictionary *lastVideoInfo = nil;
     NSDate *deadline = [NSDate dateWithTimeIntervalSinceNow:effectiveTimeout];
