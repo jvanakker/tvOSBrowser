@@ -9,7 +9,7 @@ tvOS Browser
 
 
 ***tvOS Browser*** is a webbrowser for Apple TV devices running tvOS. It's using private API's, Apple does normally not allow to use this in App Store distributed apps. The latest version has some significant changes:
-- It's now using WKWebView instead of UIWebView, which results in much improved performance and better website rendering.
+- It's now using WKWebView instead of UIWebView, which results in greatly improved performance and better website rendering.
 - Added support for browser Tabs
 - New modern Liquid Glass UI
 - Added (experimental) full screen video player, which you can enable in the Menu
@@ -29,7 +29,7 @@ How to Use tvOSBrowser
 
 Quick start:
 - Double press on the center of the touch area of the Apple TV Remote to switch between cursor & scroll mode.
-- Press the touch area while in cursor mode to click.
+- Press the touch area while in cursor mode to click on a webpage element (buttons, links or input fields)
 - Single tap to Menu button to go back, or exit if it's root page.
 - Single tap the Play/Pause button to show the Quick Menu, with: input URLs, search Google, reload the page, or go forward.
 - Double tap the Play/Pause button to: display the full Side Menu, with: Favorites, History, set/open homepage, change user agent, clear cache, and clear cookies and more.

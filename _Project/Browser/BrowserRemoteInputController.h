@@ -20,7 +20,8 @@ NS_ASSUME_NONNULL_BEGIN
 - (void)browserRemoteInputControllerHandleMenuPress;
 - (void)browserRemoteInputControllerHandlePlayPausePress;
 - (void)browserRemoteInputControllerHandleAdvancedMenuPress;
-- (NSString *)browserRemoteInputControllerHoverStateAtCursorPoint:(CGPoint)point;
+- (void)browserRemoteInputControllerCheckHoverAtCursorPoint:(CGPoint)point
+                                                completion:(void (^)(BOOL interactive))completion;
 - (void)browserRemoteInputControllerSetWebInteractionEnabled:(BOOL)enabled;
 - (void)browserRemoteInputControllerPersistSession;
 

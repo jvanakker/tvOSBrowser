@@ -58,6 +58,8 @@ static NSString *BrowserPressPhaseString(UIPressPhase phase) {
 @property (nonatomic) CFTimeInterval lastDirectSelectPressTimestamp;
 @property (nonatomic) CFTimeInterval lastSelectPressTimestamp;
 @property (nonatomic) BOOL awaitingSecondSelectPress;
+@property (nonatomic) BOOL hoverRefreshPending;
+@property (nonatomic) CFTimeInterval lastHoverRefreshTime;
 
 @end
 
@@ -394,6 +396,43 @@ static NSString *BrowserPressPhaseString(UIPressPhase phase) {
     return YES;
 }
 
+- (void)refreshCursorHover {
+    // One refresh in flight at a time, and no more than ten a second: the query costs a round trip
+    // to the web content process and the cursor only needs to keep up with the eye.
+    if (self.hoverRefreshPending || self.cursorView.hidden) {
+        return;
+    }
+
+    self.hoverRefreshPending = YES;
+    CFTimeInterval delay = MAX(0, self.lastHoverRefreshTime + 0.1 - CACurrentMediaTime());
+    __weak typeof(self) weakSelf = self;
+    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(delay * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
+        typeof(self) controller = weakSelf;
+        if (controller == nil) {
+            return;
+        }
+        id<BrowserRemoteInputControllerHost> host = controller.host;
+        if (host == nil || controller.cursorView.hidden) {
+            controller.hoverRefreshPending = NO;
+            return;
+        }
+
+        controller.lastHoverRefreshTime = CACurrentMediaTime();
+        CGPoint point = controller.cursorView.frame.origin;
+        [host browserRemoteInputControllerCheckHoverAtCursorPoint:point completion:^(BOOL interactive) {
+            typeof(self) current = weakSelf;
+            current.hoverRefreshPending = NO;
+            if (current == nil || current.cursorView.hidden) {
+                return;
+            }
+            current.cursorView.image = interactive ? BrowserPointerCursor() : BrowserDefaultCursor();
+            if (!CGPointEqualToPoint(point, current.cursorView.frame.origin)) {
+                [current refreshCursorHover];
+            }
+        }];
+    });
+}
+
 - (BOOL)handleTouchesMoved:(NSSet<UITouch *> *)touches withEvent:(UIEvent *)event {
     (void)event;
     if ([self.host browserRemoteInputControllerTopBarFocusActive]) {
@@ -428,19 +467,7 @@ static NSString *BrowserPressPhaseString(UIPressPhase phase) {
             self.lastTouchLocation = location;
         }
 
-        self.cursorView.image = BrowserDefaultCursor();
-        if ([self.host browserRemoteInputControllerTabOverviewVisible]) {
-            if ([self.host browserRemoteInputControllerTabOverviewContainsPoint:self.cursorView.frame.origin]) {
-                self.cursorView.image = BrowserPointerCursor();
-            }
-            break;
-        }
-        if (self.cursorModeEnabled) {
-            NSString *containsLink = [self.host browserRemoteInputControllerHoverStateAtCursorPoint:self.cursorView.frame.origin];
-            if ([containsLink isEqualToString:@"true"]) {
-                self.cursorView.image = BrowserPointerCursor();
-            }
-        }
+        [self refreshCursorHover];
         break;
     }
 
