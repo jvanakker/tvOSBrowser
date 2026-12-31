@@ -223,11 +223,14 @@ static UIColor *BrowserPageActionTextColor(void) {
                                                                                                 "if (tagName === 'textarea' || target.isContentEditable) { return 'text'; }"
                                                                                                 "if (tagName === 'input' && !type) { return 'text'; }"
                                                                                                 "return type;"];
+    // Dispatch at the innermost element, like a real click, so handlers on children of a button fire.
+    // Use a MouseEvent rather than element.click(), which reports 0,0 and breaks seek bars.
     [self.domInteractionService evaluateResolvedElementJavaScriptAtPoint:point
                                                                  webView:webView
-                                                                    body:@"var target = editableElement || interactiveElement || resolvedElement;"
+                                                                    body:@"var focusTarget = editableElement || interactiveElement || resolvedElement;"
+                                                                         "var target = resolvedElement || focusTarget;"
                                                                          "if (!target) { return 'false'; }"
-                                                                         "try { if (target.focus) { target.focus(); } } catch (error) {}"
+                                                                         "try { if (focusTarget.focus) { focusTarget.focus(); } } catch (error) {}"
                                                                          "function dispatchPointerLikeEvent(type, constructorName) {"
                                                                              "try {"
                                                                                  "var Constructor = window[constructorName];"
@@ -244,8 +247,7 @@ static UIColor *BrowserPageActionTextColor(void) {
                                                                          "dispatchPointerLikeEvent('mousedown', 'MouseEvent');"
                                                                          "dispatchPointerLikeEvent('pointerup', 'PointerEvent');"
                                                                          "dispatchPointerLikeEvent('mouseup', 'MouseEvent');"
-                                                                         "if (typeof target.click === 'function') { target.click(); }"
-                                                                         "else { dispatchPointerLikeEvent('click', 'MouseEvent'); }"
+                                                                         "dispatchPointerLikeEvent('click', 'MouseEvent');"
                                                                          "return 'true';"];
     fieldType = fieldType.lowercaseString;
     if ([fieldType isEqualToString:@"date"] ||
