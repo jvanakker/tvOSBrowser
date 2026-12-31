@@ -46,6 +46,7 @@ static UIColor *kTextColor(void) {
 @property (nonatomic) BOOL displayedHintsOnLaunch;
 @property (nonatomic) BOOL scrollViewAllowBounces;
 @property (nonatomic, getter=isTopBarFocusActive) BOOL topBarFocusActive;
+@property (nonatomic) BOOL menuPressPending;
 
 @end
 
@@ -662,10 +663,43 @@ static UIColor *kTextColor(void) {
 }
 
 - (void)browserRemoteInputControllerHandleMenuPress {
-    UIAlertController *alertController = (UIAlertController *)self.presentedViewController;
-    if (alertController != nil) {
+    if (self.presentedViewController != nil) {
         [self.presentedViewController dismissViewControllerAnimated:YES completion:nil];
-    } else if (self.webview.canGoBack) {
+        return;
+    }
+    if (self.menuPressPending) {
+        return;
+    }
+
+    // Never pump the run loop during remote event delivery. A slow page must still allow Back.
+    self.menuPressPending = YES;
+    __weak typeof(self) weakSelf = self;
+    __weak BrowserWebView *webView = self.webview;
+    NSURL *url = webView.request.URL;
+    __block BOOL finished = NO;
+    void (^finish)(BOOL) = ^(BOOL exitedFullscreen) {
+        if (finished) {
+            return;
+        }
+        finished = YES;
+        typeof(self) controller = weakSelf;
+        controller.menuPressPending = NO;
+        if (!exitedFullscreen && controller.webview == webView && !controller.presentedViewController &&
+            (url == nil || [url isEqual:controller.webview.request.URL])) {
+            [controller handleBackOrExit];
+        }
+    };
+    [webView evaluateJavaScript:@"window.__browserExitFullscreen && window.__browserExitFullscreen()"
+                    completion:^(NSString *result) {
+        finish(result.boolValue);
+    }];
+    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, NSEC_PER_SEC / 2), dispatch_get_main_queue(), ^{
+        finish(NO);
+    });
+}
+
+- (void)handleBackOrExit {
+    if (self.webview.canGoBack) {
         [self.webview goBack];
     } else {
         UIAlertController *alert = [UIAlertController alertControllerWithTitle:@"Exit App?"
@@ -738,6 +772,16 @@ static UIColor *kTextColor(void) {
     (void)navigationType;
     [self.tabCoordinator prepareTabForRequest:request webView:webView];
     return YES;
+}
+
+- (void)webViewDidChangePageFullscreen:(BrowserWebView *)webView {
+    if (webView != self.webview) {
+        return;
+    }
+    if (webView.isPageFullscreen) {
+        [self deactivateTopBarFocusMode];
+    }
+    [self.tabCoordinator updateTopNavAndWebView];
 }
 
 - (void)webViewDidStartLoad:(id)webView {

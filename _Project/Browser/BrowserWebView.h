@@ -9,6 +9,7 @@ NS_ASSUME_NONNULL_BEGIN
 - (BOOL)webView:(id _Nonnull)webView shouldCreateNewTabWithRequest:(NSURLRequest * _Nullable)request navigationType:(NSInteger)navigationType;
 - (void)webViewDidStartLoad:(id _Nonnull)webView;
 - (void)webViewDidFinishLoad:(id _Nonnull)webView;
+- (void)webViewDidChangePageFullscreen:(id)webView;
 - (void)webView:(id _Nonnull)webView didFailLoadWithError:(NSError * _Nonnull)error;
 
 @end
@@ -22,6 +23,7 @@ NS_ASSUME_NONNULL_BEGIN
 @property (nonatomic, readonly, getter=canGoBack) BOOL canGoBack;
 @property (nonatomic, readonly, getter=canGoForward) BOOL canGoForward;
 @property (nonatomic, readonly, getter=isLoading) BOOL loading;
+@property (nonatomic, readonly, getter=isPageFullscreen) BOOL pageFullscreen;
 @property (nonatomic) BOOL scalesPageToFit;
 
 - (instancetype)initWithUserAgent:(NSString * _Nullable)userAgent

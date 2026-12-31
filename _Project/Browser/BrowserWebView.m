@@ -454,7 +454,108 @@ static NSString *BrowserYouTubeRequestCaptureScript(void) {
     "})();";
 }
 
-static void BrowserInstallYouTubeCaptureUserScript(id configuration) {
+// The user content controller retains its message handler. Keep the web view weak.
+@interface BrowserFullscreenMessageHandler : NSObject
+@property (nonatomic, weak) BrowserWebView *webView;
+@end
+
+// Keep page-requested fullscreen inside the web view so the browser retains remote input.
+static NSString *BrowserPageFullscreenScript(void) {
+    return
+    @"(function(){"
+        "if (window.__browserExitFullscreen) return;"
+        "let current = null;"
+        "const saved = [];"
+        "function reportFullscreen() {"
+            "if (window !== window.top) return;"
+            "const handler = window.webkit?.messageHandlers?.browserFullscreen;"
+            "if (handler) handler.postMessage(!!current);"
+        "}"
+        "window.addEventListener('pageshow', reportFullscreen);"
+        "function setStyle(element, name, value) {"
+            "const style = element.style;"
+            "saved.push([style, name, style.getPropertyValue(name), style.getPropertyPriority(name)]);"
+            "style.setProperty(name, value, 'important');"
+        "}"
+        "function restore() {"
+            "while (saved.length) {"
+                "const [style, name, value, priority] = saved.pop();"
+                "if (value) style.setProperty(name, value, priority);"
+                "else style.removeProperty(name);"
+            "}"
+            "current = null;"
+            "reportFullscreen();"
+        "}"
+        "function active() {"
+            "if (current && !current.isConnected) restore();"
+            "return current;"
+        "}"
+        // A synthetic webkitendfullscreen blanks the video layer on tvOS. Use the paired
+        // document fullscreen events for in-page transitions and leave native events to WebKit.
+        "function notify(element) {"
+            "const target = element.isConnected ? element : document;"
+            "for (const name of ['fullscreenchange', 'webkitfullscreenchange']) {"
+                "target.dispatchEvent(new Event(name, { bubbles: true, composed: true }));"
+            "}"
+            "window.dispatchEvent(new Event('resize'));"
+        "}"
+        "function exit() {"
+            "const element = active();"
+            "if (!element) return Promise.resolve();"
+            "restore();"
+            "if (element.tagName === 'IFRAME') {"
+                "try { element.contentWindow.__browserExitFullscreen(); } catch (error) {}"
+            "}"
+            "if (window.frameElement && window.frameElement.ownerDocument.fullscreenElement === window.frameElement) {"
+                "window.frameElement.ownerDocument.exitFullscreen();"
+            "}"
+            "notify(element);"
+            "return Promise.resolve();"
+        "}"
+        "function enter() {"
+            "if (!this.isConnected) return Promise.reject(new TypeError('Element is disconnected'));"
+            "if (active() === this) return Promise.resolve();"
+            "if (current) exit();"
+            "current = this;"
+            "const layout = { position: 'fixed', inset: '0', width: '100vw', height: '100vh',"
+                "'max-width': 'none', 'max-height': 'none', margin: '0', transform: 'none',"
+                "'z-index': '2147483647', background: 'black' };"
+            "for (const name of Object.keys(layout)) setStyle(this, name, layout[name]);"
+            "for (let parent = this.parentElement; parent; parent = parent.parentElement) {"
+                "const style = getComputedStyle(parent);"
+                "for (const name of ['transform', 'filter', 'perspective', 'contain']) {"
+                    "if (style.getPropertyValue(name) !== 'none') setStyle(parent, name, 'none');"
+                "}"
+                "if (style.zIndex !== 'auto') setStyle(parent, 'z-index', '2147483647');"
+            "}"
+            "if (window.frameElement) window.frameElement.requestFullscreen();"
+            "reportFullscreen();"
+            "notify(this);"
+            "return Promise.resolve();"
+        "}"
+        "function define(target, names, descriptor) {"
+            "for (const name of names) {"
+                "try { Object.defineProperty(target, name, { configurable: true, ...descriptor }); } catch (error) {}"
+            "}"
+        "}"
+        "define(Element.prototype, ['requestFullscreen', 'webkitRequestFullscreen', 'webkitRequestFullScreen'], { value: enter });"
+        "define(Document.prototype, ['exitFullscreen', 'webkitExitFullscreen', 'webkitCancelFullScreen'], { value: exit });"
+        "define(Document.prototype, ['fullscreenElement', 'webkitFullscreenElement', 'webkitCurrentFullScreenElement'], { get: active });"
+        "define(Document.prototype, ['fullscreenEnabled', 'webkitFullscreenEnabled'], { get: () => true });"
+        "define(Document.prototype, ['fullscreen', 'webkitIsFullScreen'], { get: () => !!active() });"
+        "define(HTMLVideoElement.prototype, ['webkitEnterFullscreen', 'webkitEnterFullScreen'], { value: enter });"
+        "define(HTMLVideoElement.prototype, ['webkitExitFullscreen', 'webkitExitFullScreen'], { value: exit });"
+        "define(HTMLVideoElement.prototype, ['webkitDisplayingFullscreen'], { get() { return active() === this; } });"
+        "define(HTMLVideoElement.prototype, ['webkitSupportsFullscreen'], { get: () => true });"
+        "window.__browserExitFullscreen = function() {"
+            "if (!active()) return false;"
+            "exit();"
+            "return true;"
+        "};"
+    "})();";
+}
+
+static void BrowserInstallUserScripts(id configuration, BrowserWebView *webView) {
     if (configuration == nil) {
         return;
     }
@@ -485,10 +586,19 @@ static void BrowserInstallYouTubeCaptureUserScript(id configuration) {
         return;
     }
 
-    id userScript = ((id (*)(id, SEL))objc_msgSend)((id)userScriptClass, @selector(alloc));
-    userScript = ((id (*)(id, SEL, id, NSInteger, BOOL))objc_msgSend)(userScript, userScriptInitializer, BrowserYouTubeRequestCaptureScript(), 0, NO);
-    if (userScript != nil) {
-        ((void (*)(id, SEL, id))objc_msgSend)(userContentController, addUserScriptSelector, userScript);
+    SEL addHandler = NSSelectorFromString(@"addScriptMessageHandler:name:");
+    if ([userContentController respondsToSelector:addHandler]) {
+        BrowserFullscreenMessageHandler *handler = [BrowserFullscreenMessageHandler new];
+        handler.webView = webView;
+        ((void (*)(id, SEL, id, id))objc_msgSend)(userContentController, addHandler, handler, @"browserFullscreen");
+    }
+
+    for (NSString *source in @[BrowserYouTubeRequestCaptureScript(), BrowserPageFullscreenScript()]) {
+        id userScript = ((id (*)(id, SEL))objc_msgSend)((id)userScriptClass, @selector(alloc));
+        userScript = ((id (*)(id, SEL, id, NSInteger, BOOL))objc_msgSend)(userScript, userScriptInitializer, source, 0, NO);
+        if (userScript != nil) {
+            ((void (*)(id, SEL, id))objc_msgSend)(userContentController, addUserScriptSelector, userScript);
+        }
     }
 }
 
@@ -499,6 +609,20 @@ static void BrowserInstallYouTubeCaptureUserScript(id configuration) {
 @property (nullable, nonatomic, copy) NSString *lastTitle;
 @property (nonatomic, copy) NSString *userAgent;
 @property (nonatomic) BOOL loading;
+@property (nonatomic, readwrite, getter=isPageFullscreen) BOOL pageFullscreen;
+
+@end
+
+@implementation BrowserFullscreenMessageHandler
+
+- (void)userContentController:(id)controller didReceiveScriptMessage:(id)message {
+    id frame = ((id (*)(id, SEL))objc_msgSend)(message, NSSelectorFromString(@"frameInfo"));
+    id body = ((id (*)(id, SEL))objc_msgSend)(message, NSSelectorFromString(@"body"));
+    BOOL mainFrame = ((BOOL (*)(id, SEL))objc_msgSend)(frame, NSSelectorFromString(@"isMainFrame"));
+    if (mainFrame && [body isKindOfClass:NSNumber.class]) {
+        self.webView.pageFullscreen = [body boolValue];
+    }
+}
 
 @end
 
@@ -543,7 +667,7 @@ static void BrowserInstallYouTubeCaptureUserScript(id configuration) {
         ((void (*)(id, SEL, BOOL))objc_msgSend)(configuration, allowsInlineMediaPlaybackSelector, allowsInlineMediaPlayback);
     }
     BrowserConfigurePrivateMediaPreferences(configuration);
-    BrowserInstallYouTubeCaptureUserScript(configuration);
+    BrowserInstallUserScripts(configuration, self);
 
     id webViewObject = ((id (*)(id, SEL))objc_msgSend)((id)webViewClass, @selector(alloc));
     SEL initializer = NSSelectorFromString(@"initWithFrame:configuration:");
@@ -901,6 +1025,20 @@ static void BrowserInstallYouTubeCaptureUserScript(id configuration) {
     [self stringByEvaluatingJavaScriptFromString:script];
 }
 
+- (void)setPageFullscreen:(BOOL)pageFullscreen {
+    if (_pageFullscreen == pageFullscreen) {
+        return;
+    }
+    _pageFullscreen = pageFullscreen;
+    if ([self.delegate respondsToSelector:@selector(webViewDidChangePageFullscreen:)]) {
+        [self.delegate webViewDidChangePageFullscreen:self];
+    }
+}
+
+- (void)webView:(id)webView didCommitNavigation:(id)navigation {
+    self.pageFullscreen = NO;
+}
+
 - (void)webView:(id)webView didStartProvisionalNavigation:(id)navigation {
     self.loading = YES;
     if ([self.delegate respondsToSelector:@selector(webViewDidStartLoad:)]) {
@@ -935,6 +1073,7 @@ static void BrowserInstallYouTubeCaptureUserScript(id configuration) {
 
 - (void)webViewWebContentProcessDidTerminate:(id)webView {
     self.loading = NO;
+    self.pageFullscreen = NO;
 }
 
 - (NSURLRequest *)requestFromNavigationAction:(id)navigationAction {

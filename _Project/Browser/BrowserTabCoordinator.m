@@ -86,7 +86,7 @@ static CGFloat const kThumbnailStagingOffset = 4096.0;
 }
 
 - (BOOL)topNavigationVisible {
-    return self.viewModel.topNavigationBarVisible;
+    return self.viewModel.topNavigationBarVisible && !self.activeWebView.isPageFullscreen;
 }
 
 - (CGFloat)topMenuBrowserOffset {
@@ -95,7 +95,6 @@ static CGFloat const kThumbnailStagingOffset = 4096.0;
 
 - (void)setTopNavigationVisible:(BOOL)visible {
     self.viewModel.topNavigationBarVisible = visible;
-    self.topMenuView.hidden = !visible;
     [self updateTopNavAndWebView];
 }
 
@@ -106,6 +105,7 @@ static CGFloat const kThumbnailStagingOffset = 4096.0;
 }
 
 - (void)updateTopNavAndWebView {
+    self.topMenuView.hidden = !self.topNavigationVisible;
     self.activeWebView.frame = self.browserViewport;
 }
 
@@ -232,7 +232,6 @@ static CGFloat const kThumbnailStagingOffset = 4096.0;
 }
 
 - (void)restoreInitialStateOrCreateFirstTab {
-    self.topMenuView.hidden = !self.viewModel.topNavigationBarVisible;
     if (![self restoreBrowserSession]) {
         [self createNewTabLoadingHomePage:NO];
         return;
@@ -258,8 +257,6 @@ static CGFloat const kThumbnailStagingOffset = 4096.0;
 }
 
 - (void)initWebView {
-    self.topMenuView.hidden = !self.viewModel.topNavigationBarVisible;
-
     BrowserTabViewModel *tab = [self.viewModel ensureActiveTab];
     if (tab == nil) {
         return;
