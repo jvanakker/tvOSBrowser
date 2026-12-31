@@ -555,6 +555,109 @@ static NSString *BrowserPageFullscreenScript(void) {
     "})();";
 }
 
+// Synthetic cursor events reach the video element, but cannot wake WebKit's private controls.
+// Provide a remote-accessible strip only for videos that request native controls.
+static NSString *BrowserVideoControlsScript(void) {
+    return
+    @"(function(){"
+        "let video = null, timer = null;"
+        "const captionStyle = document.createElement('style');"
+        "captionStyle.textContent = 'video[data-browser-controls]::-webkit-media-text-track-container {"
+            "transform:translateY(-86px) !important; }';"
+        "const strip = document.createElement('div');"
+        "strip.setAttribute('role', 'group');"
+        "strip.setAttribute('aria-label', 'Video controls');"
+        "strip.style.cssText = 'position:fixed;z-index:2147483647;display:none;align-items:center;"
+            "gap:12px;padding:10px;background:rgba(15,18,24,.94);border-radius:14px;"
+            "color:white;font:22px system-ui;box-sizing:border-box;';"
+        "function button(label, action) {"
+            "const button = document.createElement('button');"
+            "button.type = 'button';"
+            "button.textContent = label;"
+            "button.style.cssText = 'all:unset;box-sizing:border-box;padding:0 16px;min-height:54px;"
+                "border-radius:8px;cursor:pointer;text-align:center;white-space:nowrap;';"
+            "button.addEventListener('mouseover', () => button.style.backgroundColor = '#416ebc');"
+            "button.addEventListener('mouseout', () => button.style.backgroundColor = '');"
+            "button.addEventListener('click', event => { action(event); show(); });"
+            "strip.appendChild(button);"
+            "return button;"
+        "}"
+        "function togglePlayback() {"
+            "if (video.paused) video.play().catch(() => {});"
+            "else video.pause();"
+        "}"
+        "const play = button('', togglePlayback);"
+        "play.style.cssText += 'display:grid;place-items:center;flex:0 0 54px;height:54px;"
+            "padding:0;border-radius:50%;box-shadow:inset 0 0 0 2px rgba(255,255,255,.65);';"
+        "const icon = document.createElement('span');"
+        "icon.style.cssText = 'display:block;width:22px;height:24px;background:white;pointer-events:none;';"
+        "play.appendChild(icon);"
+        "const seek = button('', event => {"
+            "const rect = seek.getBoundingClientRect();"
+            "if (Number.isFinite(video.duration) && video.duration > 0) {"
+                "video.currentTime = video.duration * Math.max(0, Math.min(1, (event.clientX - rect.left) / rect.width));"
+            "}"
+        "});"
+        "seek.setAttribute('aria-label', 'Seek');"
+        "seek.style.cssText += 'flex:1;min-width:40px;padding:0;';"
+        "const fullscreen = button('Fullscreen', () => {"
+            "if (document.fullscreenElement) document.exitFullscreen();"
+            "else video.requestFullscreen();"
+        "});"
+        "function update() {"
+            "if (!video) return;"
+            "play.setAttribute('aria-label', video.paused ? 'Play' : 'Pause');"
+            "icon.style.clipPath = video.paused ? 'polygon(12% 0, 100% 50%, 12% 100%)' : 'none';"
+            "icon.style.background = video.paused ? 'white' :"
+                "'linear-gradient(to right, white 34%, transparent 34% 66%, white 66%)';"
+            "fullscreen.textContent = document.fullscreenElement ? 'Exit fullscreen' : 'Fullscreen';"
+            "const percent = Number.isFinite(video.duration) && video.duration > 0 ? 100 * video.currentTime / video.duration : 0;"
+            "seek.style.background = 'linear-gradient(to right,#77b8ff '+percent+'%,#667080 '+percent+'%) center / 100% 6px no-repeat';"
+        "}"
+        "function hide() {"
+            "clearTimeout(timer);"
+            "strip.style.display = 'none';"
+            "if (video) video.removeAttribute('data-browser-controls');"
+            "video = null;"
+        "}"
+        "function show() {"
+            "if (!video || !video.isConnected || !video.controls) return hide();"
+            "const rect = video.getBoundingClientRect();"
+            "const left = Math.max(0, rect.left), right = Math.min(innerWidth, rect.right);"
+            "const bottom = Math.min(innerHeight, rect.bottom);"
+            "if (right - left < 360 || bottom - Math.max(0, rect.top) < 100) return hide();"
+            "if (!strip.isConnected) document.documentElement.appendChild(strip);"
+            "strip.style.display = 'flex';"
+            "strip.style.left = left + 12 + 'px';"
+            "strip.style.width = right - left - 24 + 'px';"
+            "strip.style.top = bottom - strip.offsetHeight - 12 + 'px';"
+            "if (!captionStyle.isConnected) document.documentElement.appendChild(captionStyle);"
+            "video.setAttribute('data-browser-controls', '');"
+            "update();"
+            "clearTimeout(timer);"
+            "timer = setTimeout(hide, 3500);"
+        "}"
+        "document.addEventListener('mousemove', event => {"
+            "if (event.target.matches('video[controls]')) {"
+                "if (video !== event.target) hide();"
+                "video = event.target;"
+            "}"
+            "else if (!strip.contains(event.target)) return hide();"
+            "show();"
+        "}, true);"
+        "document.addEventListener('click', event => {"
+            "if (!event.target.matches('video[controls]') || event.isTrusted) return;"
+            "video = event.target;"
+            "togglePlayback();"
+            "show();"
+        "}, true);"
+        "document.addEventListener('timeupdate', event => { if (event.target === video) update(); }, true);"
+        "document.addEventListener('fullscreenchange', show);"
+        "window.addEventListener('resize', show);"
+        "window.addEventListener('scroll', hide, true);"
+    "})();";
+}
+
 static void BrowserInstallUserScripts(id configuration, BrowserWebView *webView) {
     if (configuration == nil) {
         return;
@@ -593,7 +696,7 @@ static void BrowserInstallUserScripts(id configuration, BrowserWebView *webView)
         ((void (*)(id, SEL, id, id))objc_msgSend)(userContentController, addHandler, handler, @"browserFullscreen");
     }
 
-    for (NSString *source in @[BrowserYouTubeRequestCaptureScript(), BrowserPageFullscreenScript()]) {
+    for (NSString *source in @[BrowserYouTubeRequestCaptureScript(), BrowserPageFullscreenScript(), BrowserVideoControlsScript()]) {
         id userScript = ((id (*)(id, SEL))objc_msgSend)((id)userScriptClass, @selector(alloc));
         userScript = ((id (*)(id, SEL, id, NSInteger, BOOL))objc_msgSend)(userScript, userScriptInitializer, source, 0, NO);
         if (userScript != nil) {
