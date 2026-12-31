@@ -660,6 +660,8 @@ static UIColor *kTextColor(void) {
     UIAlertController *alertController = (UIAlertController *)self.presentedViewController;
     if (alertController != nil) {
         [self.presentedViewController dismissViewControllerAnimated:YES completion:nil];
+    } else if ([self.webview exitPageFullscreen]) {
+        return;
     } else if (self.webview.canGoBack) {
         [self.webview goBack];
     } else {

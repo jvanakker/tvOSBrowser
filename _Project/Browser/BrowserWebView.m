@@ -3,6 +3,7 @@
 #import <dlfcn.h>
 #import <objc/message.h>
 #import <objc/runtime.h>
+#import <QuartzCore/QuartzCore.h>
 
 static NSString * const kBrowserWebViewClassName = @"WKWebView";
 static NSString * const kBrowserWebViewConfigurationClassName = @"WKWebViewConfiguration";
@@ -445,7 +446,109 @@ static NSString *BrowserYouTubeRequestCaptureScript(void) {
     "})();";
 }
 
-static void BrowserInstallYouTubeCaptureUserScript(id configuration) {
+// WebKit's own fullscreen takes over remote input on tvOS and can leave the cursor stuck,
+// so fullscreen requests fill the web view instead.
+static NSString *BrowserPageFullscreenScript(void) {
+    return
+    @"(function(){"
+        "if (window.__browserExitFullscreen) { return; }"
+        "var current = null;"
+        "var saved = [];"
+        "function active() {"
+            "if (current && !current.isConnected) { restore(); }"
+            "return current;"
+        "}"
+        "function setStyle(element, name, value) {"
+            "saved.push([element, name, element.style.getPropertyValue(name), element.style.getPropertyPriority(name)]);"
+            "element.style.setProperty(name, value, 'important');"
+        "}"
+        "function restore() {"
+            "while (saved.length) {"
+                "var entry = saved.pop();"
+                "if (entry[2]) { entry[0].style.setProperty(entry[1], entry[2], entry[3]); }"
+                "else { entry[0].style.removeProperty(entry[1]); }"
+            "}"
+            "current = null;"
+        "}"
+        "function fill(element) {"
+            "var values = { position: 'fixed', top: '0', left: '0', right: 'auto', bottom: 'auto', width: '100vw', height: '100vh', 'max-width': 'none', 'max-height': 'none', 'min-width': '0', 'min-height': '0', margin: '0', transform: 'none', 'z-index': '2147483647' };"
+            "Object.keys(values).forEach(function(name) { setStyle(element, name, values[name]); });"
+            "for (var parent = element.parentElement; parent && parent !== document.documentElement; parent = parent.parentElement) {"
+                "var style = window.getComputedStyle(parent);"
+                "['transform', 'filter', 'perspective', 'contain'].forEach(function(name) {"
+                    "var value = style.getPropertyValue(name);"
+                    "if (value && value !== 'none') { setStyle(parent, name, 'none'); }"
+                "});"
+                "if (style.zIndex !== 'auto') { setStyle(parent, 'z-index', '2147483647'); }"
+            "}"
+        "}"
+        "function parentFrame() {"
+            "try { return window.frameElement; } catch (error) { return null; }"
+        "}"
+        "function notify(element, entering) {"
+            "setTimeout(function() {"
+                "var target = element.isConnected ? element : document;"
+                "['fullscreenchange', 'webkitfullscreenchange'].forEach(function(type) {"
+                    "target.dispatchEvent(new Event(type, { bubbles: true, composed: true }));"
+                "});"
+                "if (element.tagName === 'VIDEO') {"
+                    "element.dispatchEvent(new Event(entering ? 'webkitbeginfullscreen' : 'webkitendfullscreen', { bubbles: true }));"
+                "}"
+                "window.dispatchEvent(new Event('resize'));"
+            "}, 0);"
+        "}"
+        "function enter() {"
+            "var element = this;"
+            "if (!element.isConnected) { return Promise.reject(new TypeError('Element is not connected')); }"
+            "if (active() === element) { return Promise.resolve(); }"
+            "restore();"
+            "current = element;"
+            "fill(element);"
+            "var frame = parentFrame();"
+            "if (frame && frame.requestFullscreen) { frame.requestFullscreen(); }"
+            "notify(element, true);"
+            "return Promise.resolve();"
+        "}"
+        "function exit() {"
+            "var element = active();"
+            "if (!element) { return Promise.resolve(); }"
+            "restore();"
+            "if (element.tagName === 'IFRAME') {"
+                "try { element.contentWindow.__browserExitFullscreen(); } catch (error) {}"
+            "}"
+            "var frame = parentFrame();"
+            "if (frame && frame.ownerDocument.fullscreenElement === frame) { frame.ownerDocument.exitFullscreen(); }"
+            "notify(element, false);"
+            "return Promise.resolve();"
+        "}"
+        "function method(target, names, value) {"
+            "names.forEach(function(name) {"
+                "try { Object.defineProperty(target, name, { configurable: true, writable: true, value: value }); } catch (error) {}"
+            "});"
+        "}"
+        "function getter(target, names, get) {"
+            "names.forEach(function(name) {"
+                "try { Object.defineProperty(target, name, { configurable: true, get: get, set: function() {} }); } catch (error) {}"
+            "});"
+        "}"
+        "method(Element.prototype, ['requestFullscreen', 'webkitRequestFullscreen', 'webkitRequestFullScreen'], enter);"
+        "method(HTMLVideoElement.prototype, ['webkitEnterFullscreen', 'webkitEnterFullScreen'], enter);"
+        "method(HTMLVideoElement.prototype, ['webkitExitFullscreen', 'webkitExitFullScreen'], exit);"
+        "method(Document.prototype, ['exitFullscreen', 'webkitExitFullscreen', 'webkitCancelFullScreen'], exit);"
+        "getter(Document.prototype, ['fullscreenElement', 'webkitFullscreenElement', 'webkitCurrentFullScreenElement'], active);"
+        "getter(Document.prototype, ['fullscreenEnabled', 'webkitFullscreenEnabled'], function() { return true; });"
+        "getter(Document.prototype, ['fullscreen', 'webkitIsFullScreen'], function() { return !!active(); });"
+        "getter(HTMLVideoElement.prototype, ['webkitDisplayingFullscreen'], function() { return active() === this; });"
+        "getter(HTMLVideoElement.prototype, ['webkitSupportsFullscreen'], function() { return true; });"
+        "Object.defineProperty(window, '__browserExitFullscreen', { value: function() {"
+            "if (!active()) { return false; }"
+            "exit();"
+            "return true;"
+        "} });"
+    "})();";
+}
+
+static void BrowserInstallUserScripts(id configuration) {
     if (configuration == nil) {
         return;
     }
@@ -476,10 +579,12 @@ static void BrowserInstallYouTubeCaptureUserScript(id configuration) {
         return;
     }
 
-    id userScript = ((id (*)(id, SEL))objc_msgSend)((id)userScriptClass, @selector(alloc));
-    userScript = ((id (*)(id, SEL, id, NSInteger, BOOL))objc_msgSend)(userScript, userScriptInitializer, BrowserYouTubeRequestCaptureScript(), 0, NO);
-    if (userScript != nil) {
-        ((void (*)(id, SEL, id))objc_msgSend)(userContentController, addUserScriptSelector, userScript);
+    for (NSString *source in @[BrowserYouTubeRequestCaptureScript(), BrowserPageFullscreenScript()]) {
+        id userScript = ((id (*)(id, SEL))objc_msgSend)((id)userScriptClass, @selector(alloc));
+        userScript = ((id (*)(id, SEL, id, NSInteger, BOOL))objc_msgSend)(userScript, userScriptInitializer, source, 0, NO);
+        if (userScript != nil) {
+            ((void (*)(id, SEL, id))objc_msgSend)(userContentController, addUserScriptSelector, userScript);
+        }
     }
 }
 
@@ -490,6 +595,7 @@ static void BrowserInstallYouTubeCaptureUserScript(id configuration) {
 @property (nullable, nonatomic, copy) NSString *lastTitle;
 @property (nonatomic, copy) NSString *userAgent;
 @property (nonatomic) BOOL loading;
+@property (nonatomic) CFTimeInterval lastFullscreenExitTimestamp;
 
 @end
 
@@ -534,7 +640,7 @@ static void BrowserInstallYouTubeCaptureUserScript(id configuration) {
         ((void (*)(id, SEL, BOOL))objc_msgSend)(configuration, allowsInlineMediaPlaybackSelector, allowsInlineMediaPlayback);
     }
     BrowserConfigurePrivateMediaPreferences(configuration);
-    BrowserInstallYouTubeCaptureUserScript(configuration);
+    BrowserInstallUserScripts(configuration);
 
     id webViewObject = ((id (*)(id, SEL))objc_msgSend)((id)webViewClass, @selector(alloc));
     SEL initializer = NSSelectorFromString(@"initWithFrame:configuration:");
@@ -678,6 +784,36 @@ static void BrowserInstallYouTubeCaptureUserScript(id configuration) {
         return nil;
     }
     return BrowserStringFromJavaScriptResult(evaluationResult);
+}
+
+- (BOOL)exitPageFullscreen {
+    // The answer comes from the page, so never let it block Menu: ignore it if it is late,
+    // and skip the page entirely when Menu is pressed again soon after a fullscreen exit.
+    static CFTimeInterval const kRepeatInterval = 2.0;
+    static NSTimeInterval const kTimeout = 0.5;
+    CFTimeInterval now = CACurrentMediaTime();
+    SEL selector = NSSelectorFromString(@"evaluateJavaScript:completionHandler:");
+    if (now - self.lastFullscreenExitTimestamp < kRepeatInterval || ![self.runtimeWebView respondsToSelector:selector]) {
+        return NO;
+    }
+
+    __block BOOL exited = NO;
+    __block BOOL finished = NO;
+    NSString *script = @"!!(window.__browserExitFullscreen && window.__browserExitFullscreen())";
+    ((void (*)(id, SEL, id, id))objc_msgSend)(self.runtimeWebView, selector, script, ^(id result, NSError *error) {
+        exited = error == nil && [result isKindOfClass:[NSNumber class]] && [result boolValue];
+        finished = YES;
+    });
+    NSDate *deadline = [NSDate dateWithTimeIntervalSinceNow:kTimeout];
+    while (!finished && deadline.timeIntervalSinceNow > 0) {
+        @autoreleasepool {
+            [[NSRunLoop currentRunLoop] runMode:NSDefaultRunLoopMode beforeDate:[NSDate dateWithTimeIntervalSinceNow:0.01]];
+        }
+    }
+    if (exited) {
+        self.lastFullscreenExitTimestamp = CACurrentMediaTime();
+    }
+    return exited;
 }
 
 - (void)pauseAllMediaPlayback {
