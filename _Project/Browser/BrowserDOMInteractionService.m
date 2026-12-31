@@ -30,19 +30,15 @@ static NSString * const kEditableElementSelector = @"input, textarea, select, [c
     return point;
 }
 
-- (NSString *)evaluateResolvedElementJavaScriptAtPoint:(CGPoint)point
-                                                webView:(BrowserWebView *)webView
-                                                   body:(NSString *)body {
-    if (webView == nil) {
-        return @"";
-    }
-
-    NSInteger pointX = (NSInteger)llround(point.x);
-    NSInteger pointY = (NSInteger)llround(point.y);
-    NSString *script = [NSString stringWithFormat:
+- (NSString *)resolvedElementScriptAtPoint:(CGPoint)point webViewWidth:(CGFloat)webViewWidth body:(NSString *)body {
+    return [NSString stringWithFormat:
                         @"(function(){"
-                        "var x=%ld;"
-                        "var y=%ld;"
+                        "var x=%.17g, y=%.17g, width=%.17g;"
+                        "if (width > 0 && window.innerWidth > 0) {"
+                            "var scale = width / window.innerWidth;"
+                            "x /= scale; y /= scale;"
+                        "}"
+                        "x = Math.round(x); y = Math.round(y);"
                         "var interactiveSelector=\"%@\";"
                         "var editableSelector=\"%@\";"
                         "function resolveElement(root, px, py) {"
@@ -84,11 +80,21 @@ static NSString * const kEditableElementSelector = @"input, textarea, select, [c
                         "var editableElement = closestMatch(resolvedElement, editableSelector);"
                         "%@"
                         "})()",
-                        (long)pointX,
-                        (long)pointY,
+                        point.x, point.y, webViewWidth,
                         kInteractiveElementSelector,
                         kEditableElementSelector,
                         body];
+}
+
+- (NSString *)evaluateResolvedElementJavaScriptAtPoint:(CGPoint)point
+                                                webView:(BrowserWebView *)webView
+                                                   body:(NSString *)body {
+    if (webView == nil) {
+        return @"";
+    }
+
+    CGPoint roundedPoint = CGPointMake(llround(point.x), llround(point.y));
+    NSString *script = [self resolvedElementScriptAtPoint:roundedPoint webViewWidth:0 body:body];
     return [webView stringByEvaluatingJavaScriptFromString:script] ?: @"";
 }
 
@@ -131,20 +137,15 @@ static NSString * const kEditableElementSelector = @"input, textarea, select, [c
     return [self evaluateResolvedElementJavaScriptAtPoint:point webView:webView body:wrappedBody];
 }
 
-- (NSString *)evaluateHoverStateJavaScriptAtPoint:(CGPoint)point
-                                           webView:(BrowserWebView *)webView {
-    if (webView == nil) {
-        return @"false";
-    }
-
-    return [self evaluateResolvedElementJavaScriptAtPoint:point
-                                                  webView:webView
-                                                     body:@"var candidate = interactiveElement || resolvedElement;"
-                                                          "while (candidate) {"
-                                                              "if (candidate.matches && candidate.matches(interactiveSelector)) { return 'true'; }"
-                                                              "candidate = candidate.parentElement;"
-                                                          "}"
-                                                          "return 'false';"];
+- (void)checkHoverAtWebViewPoint:(CGPoint)point
+                       webView:(BrowserWebView *)webView
+                    completion:(void (^)(BOOL interactive))completion {
+    NSString *script = [self resolvedElementScriptAtPoint:point
+                                            webViewWidth:CGRectGetWidth(webView.frame)
+                                                    body:@"return interactiveElement ? 'true' : 'false';"];
+    [webView evaluateJavaScript:script completion:^(NSString *result) {
+        completion([result isEqualToString:@"true"]);
+    }];
 }
 
 - (NSString *)javaScriptEscapedString:(NSString *)string {

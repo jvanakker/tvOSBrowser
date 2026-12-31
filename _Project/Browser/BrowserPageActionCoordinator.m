@@ -38,10 +38,6 @@ static UIColor *BrowserPageActionTextColor(void) {
     return self;
 }
 
-- (NSString *)hoverStateAtDOMPoint:(CGPoint)point webView:(BrowserWebView *)webView {
-    return [self.domInteractionService evaluateHoverStateJavaScriptAtPoint:point webView:webView];
-}
-
 - (BOOL)handleTargetBlankLinkAtDOMPoint:(CGPoint)point webView:(BrowserWebView *)webView {
     NSDictionary *linkInfo = [self.domInteractionService linkInfoAtDOMPoint:point webView:webView];
     NSString *href = [linkInfo[@"href"] isKindOfClass:[NSString class]] ? linkInfo[@"href"] : @"";
@@ -59,35 +55,78 @@ static UIColor *BrowserPageActionTextColor(void) {
     return [self.host browserPageActionCoordinatorCreateNewTabWithRequest:request];
 }
 
+- (NSString *)commitEditableValueJavaScriptForText:(NSString *)text submitForm:(BOOL)submitForm {
+    NSString *escapedText = [self.domInteractionService javaScriptEscapedString:text];
+    NSString *submitSnippet = submitForm
+        ? @"if (target.form) {"
+           "if (typeof target.form.requestSubmit === 'function') { target.form.requestSubmit(); }"
+           "else { target.form.submit(); }"
+           "}"
+        : @"";
+    return [NSString stringWithFormat:
+            @"var target = browserEditableTarget();"
+             "if (!target) { return 'false'; }"
+             "try { if (typeof target.focus === 'function') { target.focus(); } } catch (error) {}"
+             "var value = '%@';"
+             "if (typeof target.value !== 'undefined') {"
+                 "var proto = Object.getPrototypeOf(target);"
+                 "var descriptor = null;"
+                 "while (proto && !descriptor) {"
+                     "descriptor = Object.getOwnPropertyDescriptor(proto, 'value');"
+                     "proto = Object.getPrototypeOf(proto);"
+                 "}"
+                 "if (descriptor && typeof descriptor.set === 'function') {"
+                     "descriptor.set.call(target, value);"
+                 "} else {"
+                     "target.value = value;"
+                 "}"
+             "} else {"
+                 "target.textContent = value;"
+             "}"
+             "if (target.dispatchEvent) {"
+                 "var inputEvent;"
+                 "try {"
+                     "inputEvent = new InputEvent('input', {"
+                         "bubbles: true,"
+                         "composed: true,"
+                         "data: value || null,"
+                         "inputType: value ? 'insertText' : 'deleteContentBackward'"
+                     "});"
+                 "} catch (error) {"
+                     "inputEvent = new Event('input', { bubbles: true, composed: true });"
+                 "}"
+                 "target.dispatchEvent(inputEvent);"
+                 "target.dispatchEvent(new Event('change', { bubbles: true, composed: true }));"
+             "}"
+             "%@"
+             "return 'true';",
+            escapedText,
+            submitSnippet];
+}
+
 - (void)presentEditableFieldPromptForFieldType:(NSString *)fieldType
                                          point:(CGPoint)point
                                        webView:(BrowserWebView *)webView {
-    NSString *editID = NSUUID.UUID.UUIDString;
-    NSString *metadataScript = [NSString stringWithFormat:
-        @"var target = browserEditableTarget();"
-         "if (!target || target.disabled || target.readOnly) return '';"
-         "window.__browserKeyboardEdit = { id: '%@', element: target };"
-         "var label = target.labels && target.labels.length ? target.labels[0].textContent.trim() : '';"
-         "var hint = target.getAttribute('aria-label') || target.placeholder || '';"
-         "var completion = (target.autocomplete || '').toLowerCase().split(' ').filter(Boolean);"
-         "return JSON.stringify({ title: label || target.title || hint || target.name || '',"
-         "  placeholder: hint, value: 'value' in target ? target.value : target.textContent,"
-         "  completion: completion, submit: !!(target.form && target.form.hasAttribute('onsubmit')) });", editID];
-    NSString *metadataJSON = [self.domInteractionService evaluateEditableElementJavaScriptAtPoint:point
-                                                                                          webView:webView
-                                                                                             body:metadataScript];
-    NSData *data = [metadataJSON dataUsingEncoding:NSUTF8StringEncoding];
-    NSDictionary *metadata = data.length ? [NSJSONSerialization JSONObjectWithData:data options:0 error:nil] : nil;
-    if (![metadata isKindOfClass:NSDictionary.class]) {
-        return;
+    NSString *fieldTitle = [self.domInteractionService evaluateEditableElementJavaScriptAtPoint:point
+                                                                                         webView:webView
+                                                                                            body:@"var target = browserEditableTarget();"
+                                                                                                 "if (!target) { return ''; }"
+                                                                                                 "return target.title || target.getAttribute('aria-label') || target.name || target.placeholder || '';"];
+    if ([fieldTitle isEqualToString:@""]) {
+        fieldTitle = fieldType;
     }
-    NSString *fieldTitle = [metadata[@"title"] length] ? metadata[@"title"] : fieldType;
-    NSString *placeholder = [metadata[@"placeholder"] length] ? metadata[@"placeholder"] : fieldTitle;
-    NSArray *completion = metadata[@"completion"];
-    BOOL email = [fieldType isEqualToString:@"email"] || [completion containsObject:@"email"] ||
-                 [fieldTitle caseInsensitiveCompare:@"email"] == NSOrderedSame;
-    BOOL username = [completion containsObject:@"username"];
-    BOOL password = [fieldType isEqualToString:@"password"];
+    NSString *placeholder = [self.domInteractionService evaluateEditableElementJavaScriptAtPoint:point
+                                                                                          webView:webView
+                                                                                             body:@"var target = browserEditableTarget();"
+                                                                                                  "if (!target) { return ''; }"
+                                                                                                  "return target.placeholder || target.getAttribute('aria-label') || '';"];
+    if ([placeholder isEqualToString:@""]) {
+        placeholder = [fieldTitle isEqualToString:fieldType] ? @"Text Input" : [NSString stringWithFormat:@"%@ Input", fieldTitle];
+    }
+    NSString *testedFormResponse = [self.domInteractionService evaluateEditableElementJavaScriptAtPoint:point
+                                                                                                 webView:webView
+                                                                                                    body:@"var target = browserEditableTarget();"
+                                                                                                         "return (target && target.form && target.form.hasAttribute('onsubmit')) ? 'true' : 'false';"];
     UIAlertController *alertController = [UIAlertController alertControllerWithTitle:@"Input Text"
                                                                              message:[fieldTitle capitalizedString]
                                                                       preferredStyle:UIAlertControllerStyleAlert];
@@ -96,7 +135,7 @@ static UIColor *BrowserPageActionTextColor(void) {
     [alertController addTextFieldWithConfigurationHandler:^(UITextField *textField) {
         if ([fieldType isEqualToString:@"url"]) {
             textField.keyboardType = UIKeyboardTypeURL;
-        } else if (email) {
+        } else if ([fieldType isEqualToString:@"email"]) {
             textField.keyboardType = UIKeyboardTypeEmailAddress;
         } else if ([fieldType isEqualToString:@"tel"] ||
                    [fieldType isEqualToString:@"number"] ||
@@ -108,54 +147,40 @@ static UIColor *BrowserPageActionTextColor(void) {
             textField.keyboardType = UIKeyboardTypeDefault;
         }
         textField.placeholder = [placeholder capitalizedString];
-        if (password) {
+        if ([fieldType isEqualToString:@"password"]) {
             textField.secureTextEntry = YES;
-            textField.textContentType = [completion containsObject:@"new-password"] ? UITextContentTypeNewPassword : UITextContentTypePassword;
-        } else if (username) {
-            textField.textContentType = UITextContentTypeUsername;
-        } else if (email) {
-            textField.textContentType = UITextContentTypeEmailAddress;
         }
-        if (email || username || password) {
-            textField.autocapitalizationType = UITextAutocapitalizationTypeNone;
-            textField.autocorrectionType = UITextAutocorrectionTypeNo;
-            textField.smartQuotesType = UITextSmartQuotesTypeNo;
-            textField.smartDashesType = UITextSmartDashesTypeNo;
-        }
-        textField.text = metadata[@"value"];
+        textField.text = [weakSelf.domInteractionService evaluateEditableElementJavaScriptAtPoint:point
+                                                                                           webView:webView
+                                                                                              body:@"var target = browserEditableTarget();"
+                                                                                                   "if (!target) { return ''; }"
+                                                                                                   "if (typeof target.value !== 'undefined') { return target.value; }"
+                                                                                                   "return target.textContent || '';"];
         textField.textColor = BrowserPageActionTextColor();
         [textField setReturnKeyType:UIReturnKeyDone];
     }];
 
-    __weak UIAlertController *weakAlert = alertController;
-    void (^finishEditing)(BOOL) = ^(BOOL submit) {
-        NSString *value = weakAlert.textFields.firstObject.text ?: @"";
-        NSString *escapedText = [weakSelf.domInteractionService javaScriptEscapedString:value];
-        NSString *commitScript = [NSString stringWithFormat:
-            @"(function(){"
-             "var edit = window.__browserKeyboardEdit;"
-             "if (!edit || edit.id !== '%@' || !edit.element.isConnected) return false;"
-             "delete window.__browserKeyboardEdit;"
-             "var target = edit.element;"
-             "if (target.disabled || target.readOnly) return false;"
-             "var value = '%@';"
-             "if ('value' in target) { target.value = value; } else { target.textContent = value; }"
-             "target.dispatchEvent(new Event('input', { bubbles: true }));"
-             "target.dispatchEvent(new Event('change', { bubbles: true }));"
-             "if (%@ && target.form && target.isConnected) {"
-             "  var form = target.form;"
-             "  var button = Array.from(form.elements).find(el => el.type === 'submit');"
-             "  if (button) { button.click(); } else if (form.requestSubmit) { form.requestSubmit(); }"
-             "}"
-             "return true;"
-             "})()", editID, escapedText, submit ? @"true" : @"false"];
-        [webView stringByEvaluatingJavaScriptFromString:commitScript];
-    };
-    [alertController addAction:[UIAlertAction actionWithTitle:@"Done" style:UIAlertActionStyleDefault
-                                                     handler:^(__unused UIAlertAction *action) { finishEditing(NO); }]];
-    if ([metadata[@"submit"] boolValue]) {
-        [alertController addAction:[UIAlertAction actionWithTitle:@"Submit" style:UIAlertActionStyleDefault
-                                                         handler:^(__unused UIAlertAction *action) { finishEditing(YES); }]];
+    UIAlertAction *submitAction = [UIAlertAction actionWithTitle:@"Submit"
+                                                           style:UIAlertActionStyleDefault
+                                                         handler:^(__unused UIAlertAction *action) {
+        UITextField *inputTextField = alertController.textFields.firstObject;
+        NSString *script = [weakSelf commitEditableValueJavaScriptForText:inputTextField.text submitForm:YES];
+        [weakSelf.domInteractionService evaluateEditableElementJavaScriptAtPoint:point
+                                                                         webView:webView
+                                                                            body:script];
+    }];
+    UIAlertAction *doneAction = [UIAlertAction actionWithTitle:@"Done"
+                                                         style:UIAlertActionStyleDefault
+                                                       handler:^(__unused UIAlertAction *action) {
+        UITextField *inputTextField = alertController.textFields.firstObject;
+        NSString *script = [weakSelf commitEditableValueJavaScriptForText:inputTextField.text submitForm:NO];
+        [weakSelf.domInteractionService evaluateEditableElementJavaScriptAtPoint:point
+                                                                         webView:webView
+                                                                            body:script];
+    }];
+    [alertController addAction:doneAction];
+    if ([testedFormResponse isEqualToString:@"true"]) {
+        [alertController addAction:submitAction];
     }
     [alertController addAction:[UIAlertAction actionWithTitle:nil style:UIAlertActionStyleCancel handler:nil]];
     [self.host browserPageActionCoordinatorPresentViewController:alertController];

@@ -31,8 +31,17 @@ static void BrowserEnsureWebKitRuntimeLoaded(void) {
     });
 }
 
+// Defined in UIApplication+BrowserSelectPressForwarding.m.
+extern BOOL BrowserIsDeliveringEvent(void);
+
+// Longest the main thread will ever spin waiting for the web content process. WebKit runs the
+// page out of process, so a busy page can leave a completion handler uncalled; without a bound
+// the main thread spins forever and the watchdog kills the app.
+static NSTimeInterval const kBrowserRunLoopPumpTimeout = 2.0;
+
 static void BrowserPumpRunLoopUntil(BOOL *done) {
-    while (!*done) {
+    NSDate *deadline = [NSDate dateWithTimeIntervalSinceNow:kBrowserRunLoopPumpTimeout];
+    while (!*done && [deadline timeIntervalSinceNow] > 0.0) {
         @autoreleasepool {
             [[NSRunLoop currentRunLoop] runMode:NSDefaultRunLoopMode beforeDate:[NSDate dateWithTimeIntervalSinceNow:0.01]];
         }
@@ -654,30 +663,34 @@ static void BrowserInstallYouTubeCaptureUserScript(id configuration) {
     }
 }
 
-- (NSString *)stringByEvaluatingJavaScriptFromString:(NSString *)script {
-    if (script.length == 0 || self.runtimeWebView == nil) {
-        return nil;
-    }
-
+- (void)evaluateJavaScript:(NSString *)script completion:(void (^)(NSString * _Nullable result))completion {
     SEL selector = NSSelectorFromString(@"evaluateJavaScript:completionHandler:");
-    if (![self.runtimeWebView respondsToSelector:selector]) {
-        return nil;
+    if (script.length == 0 || ![self.runtimeWebView respondsToSelector:selector]) {
+        completion(nil);
+        return;
     }
 
-    __block id evaluationResult = nil;
-    __block NSError *evaluationError = nil;
-    __block BOOL finished = NO;
     ((void (*)(id, SEL, id, id))objc_msgSend)(self.runtimeWebView, selector, script, ^(id result, NSError *error) {
-        evaluationResult = result;
-        evaluationError = error;
-        finished = YES;
+        completion(error == nil ? BrowserStringFromJavaScriptResult(result) : nil);
     });
-    BrowserPumpRunLoopUntil(&finished);
+}
 
-    if (evaluationError != nil) {
+- (NSString *)stringByEvaluatingJavaScriptFromString:(NSString *)script {
+    // Spinning the run loop here would dispatch the next UIEvent and re-enter
+    // -[UIApplication sendEvent:] while the current one is still on the stack, which UIKit traps
+    // on. Callers reached from event delivery must use a cached value instead of blocking.
+    if (BrowserIsDeliveringEvent()) {
         return nil;
     }
-    return BrowserStringFromJavaScriptResult(evaluationResult);
+
+    __block NSString *evaluationResult = nil;
+    __block BOOL finished = NO;
+    [self evaluateJavaScript:script completion:^(NSString *result) {
+        evaluationResult = result;
+        finished = YES;
+    }];
+    BrowserPumpRunLoopUntil(&finished);
+    return evaluationResult;
 }
 
 - (void)pauseAllMediaPlayback {
@@ -1023,7 +1036,7 @@ windowFeatures:(id)windowFeatures {
     return ((id (*)(id, SEL))objc_msgSend)(dataStore, selector);
 }
 
-+ (NSArray<NSHTTPCookie *> *)allCookies {
++ (nullable NSArray<NSHTTPCookie *> *)readCookies {
     id cookieStore = [self defaultCookieStore];
     SEL selector = NSSelectorFromString(@"getAllCookies:");
     if (cookieStore == nil || ![cookieStore respondsToSelector:selector]) {
@@ -1037,11 +1050,19 @@ windowFeatures:(id)windowFeatures {
         finished = YES;
     });
     BrowserPumpRunLoopUntil(&finished);
-    return cookies ?: @[];
+    return cookies;
+}
+
++ (NSArray<NSHTTPCookie *> *)allCookies {
+    return [self readCookies] ?: @[];
 }
 
 + (NSData *)cookieDataRepresentation {
-    NSArray<NSHTTPCookie *> *cookies = [self allCookies];
+    NSArray<NSHTTPCookie *> *cookies = [self readCookies];
+    // A timed-out read must preserve the previous archive. A successful empty read clears it.
+    if (cookies == nil) {
+        return nil;
+    }
     NSError *error = nil;
     NSData *cookieData = [NSKeyedArchiver archivedDataWithRootObject:cookies requiringSecureCoding:NO error:&error];
     return error == nil ? cookieData : nil;

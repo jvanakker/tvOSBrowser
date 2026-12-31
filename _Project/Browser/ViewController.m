@@ -694,16 +694,28 @@ static UIColor *kTextColor(void) {
     [self showAdvancedMenu];
 }
 
-- (NSString *)browserRemoteInputControllerHoverStateAtCursorPoint:(CGPoint)point {
-    if (self.webview.request == nil) {
-        return @"false";
+- (void)browserRemoteInputControllerCheckHoverAtCursorPoint:(CGPoint)point
+                                                completion:(void (^)(BOOL interactive))completion {
+    BrowserWebView *webView = self.webview;
+    NSURL *url = webView.request.URL;
+    if (url == nil) {
+        completion(NO);
+        return;
     }
-    CGPoint webPoint = [self.view convertPoint:point toView:self.webview];
+    CGPoint webPoint = [self.view convertPoint:point toView:webView];
     if (webPoint.y < 0) {
-        return @"false";
+        completion(NO);
+        return;
     }
-    CGPoint domPoint = [self browserDOMPointForCursor];
-    return [self.pageActionCoordinator hoverStateAtDOMPoint:domPoint webView:self.webview];
+
+    // This is called from touchesMoved:, i.e. from inside UIKit event delivery, where querying the
+    // page synchronously would spin the run loop and re-enter -[UIApplication sendEvent:].
+    __weak typeof(self) weakSelf = self;
+    __weak BrowserWebView *weakWebView = webView;
+    [self.domInteractionService checkHoverAtWebViewPoint:webPoint webView:webView completion:^(BOOL interactive) {
+        BrowserWebView *activeWebView = weakSelf.webview;
+        completion(interactive && activeWebView == weakWebView && [url isEqual:activeWebView.request.URL]);
+    }];
 }
 
 - (void)browserRemoteInputControllerSetWebInteractionEnabled:(BOOL)enabled {
