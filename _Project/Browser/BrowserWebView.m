@@ -558,11 +558,12 @@ static NSString *BrowserPageFullscreenScript(void) {
 }
 
 // Synthetic cursor events reach the video element, but cannot wake WebKit's private controls.
-// Provide a remote-accessible strip only for videos that request native controls.
+// YouTube draws its own controls over the video and leaves the native controls flag off.
 static NSString *BrowserVideoControlsScript(void) {
     return
     @"(function(){"
         "let video = null, timer = null;"
+        "const youtube = location.hostname === 'youtube.com' || location.hostname.endsWith('.youtube.com');"
         "function playingVideo() {"
             "const fullscreen = document.fullscreenElement;"
             "let target = null, largest = 0;"
@@ -657,7 +658,7 @@ static NSString *BrowserVideoControlsScript(void) {
             "video = null;"
         "}"
         "function show() {"
-            "if (!video || !video.isConnected || !video.controls) return hide();"
+            "if (!video || !video.isConnected || (!video.controls && !youtube)) return hide();"
             "const rect = video.getBoundingClientRect();"
             "const left = Math.max(0, rect.left), right = Math.min(innerWidth, rect.right);"
             "const bottom = Math.min(innerHeight, rect.bottom);"
@@ -674,11 +675,17 @@ static NSString *BrowserVideoControlsScript(void) {
             "timer = setTimeout(hide, 3500);"
         "}"
         "document.addEventListener('mousemove', event => {"
-            "if (event.target.matches('video[controls]')) {"
-                "if (video !== event.target) hide();"
-                "video = event.target;"
+            "if (!strip.contains(event.target)) {"
+                "let target = event.target.matches('video[controls]') ? event.target : null;"
+                "if (!target && youtube) {"
+                    "const candidate = playingVideo();"
+                    "const rect = candidate?.getBoundingClientRect();"
+                    "if (rect && event.clientX >= rect.left && event.clientX < rect.right &&"
+                        "event.clientY >= rect.top && event.clientY < rect.bottom) target = candidate;"
+                "}"
+                "if (video !== target) hide();"
+                "video = target;"
             "}"
-            "else if (!strip.contains(event.target)) return hide();"
             "show();"
         "}, true);"
         "document.addEventListener('click', event => {"
