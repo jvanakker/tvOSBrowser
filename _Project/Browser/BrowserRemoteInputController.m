@@ -60,6 +60,7 @@ static NSString *BrowserPressPhaseString(UIPressPhase phase) {
 @property (nonatomic) BOOL awaitingSecondSelectPress;
 @property (nonatomic) BOOL hoverRefreshPending;
 @property (nonatomic) CFTimeInterval lastHoverRefreshTime;
+@property (nonatomic) NSTimer *cursorHideTimer;
 
 @end
 
@@ -92,6 +93,29 @@ static NSString *BrowserPressPhaseString(UIPressPhase phase) {
     return self;
 }
 
+- (void)setVideoPlaying:(BOOL)videoPlaying {
+    if (_videoPlaying == videoPlaying) {
+        return;
+    }
+    _videoPlaying = videoPlaying;
+    [self showCursorUntilIdle];
+}
+
+- (void)showCursorUntilIdle {
+    [self.cursorHideTimer invalidate];
+    self.cursorHideTimer = nil;
+    self.cursorView.alpha = 1.0;
+    if (!self.videoPlaying || self.cursorView.hidden) {
+        return;
+    }
+
+    // Keep hover tracking active when the pointer fades out with the video controls.
+    __weak typeof(self) weakSelf = self;
+    self.cursorHideTimer = [NSTimer scheduledTimerWithTimeInterval:3.5 repeats:NO block:^(NSTimer *timer) {
+        weakSelf.cursorView.alpha = 0.0;
+    }];
+}
+
 - (void)setCursorModeEnabled:(BOOL)cursorModeEnabled {
     BOOL wasCursorModeEnabled = self.cursorModeEnabled;
     _cursorModeEnabled = cursorModeEnabled;
@@ -115,6 +139,7 @@ static NSString *BrowserPressPhaseString(UIPressPhase phase) {
     self.cursorView.hidden = !self.cursorModeEnabled ||
         [self.host browserRemoteInputControllerTabOverviewVisible] ||
         topBarFocusActive;
+    [self showCursorUntilIdle];
 }
 
 - (BOOL)applyManualScrollDelta:(CGPoint)delta {
@@ -347,6 +372,7 @@ static NSString *BrowserPressPhaseString(UIPressPhase phase) {
     }
 
     if (press.type == UIPressTypeSelect) {
+        [self showCursorUntilIdle];
         self.lastDirectSelectPressTimestamp = CACurrentMediaTime();
         [self handleSelectPressEnded];
         return YES;
@@ -369,6 +395,9 @@ static NSString *BrowserPressPhaseString(UIPressPhase phase) {
         }
     }
 
+    if (presentedViewController == nil && (press.type == UIPressTypeLeftArrow || press.type == UIPressTypeRightArrow)) {
+        return [self.host browserRemoteInputControllerSkipVideoByInterval:press.type == UIPressTypeLeftArrow ? -10.0 : 10.0];
+    }
     if (press.type == UIPressTypeMenu) {
         [self.host browserRemoteInputControllerHandleMenuPress];
         return YES;
@@ -392,6 +421,7 @@ static NSString *BrowserPressPhaseString(UIPressPhase phase) {
     if (!self.cursorModeEnabled) {
         return NO;
     }
+    [self showCursorUntilIdle];
     self.lastTouchLocation = CGPointMake(-1, -1);
     return YES;
 }
@@ -464,6 +494,7 @@ static NSString *BrowserPressPhaseString(UIPressPhase phase) {
             self.lastTouchLocation = location;
         }
 
+        [self showCursorUntilIdle];
         [self refreshCursorHover];
         break;
     }

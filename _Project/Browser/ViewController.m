@@ -568,6 +568,10 @@ static UIColor *kTextColor(void) {
     [self updateTextFontSize];
 }
 
+- (void)browserTabCoordinatorDidAttachWebView:(BrowserWebView *)webView {
+    self.remoteInputController.videoPlaying = webView.isVideoPlaying;
+}
+
 - (BOOL)browserTabCoordinatorIsCursorModeEnabled {
     return self.remoteInputController.cursorModeEnabled;
 }
@@ -728,6 +732,14 @@ static UIColor *kTextColor(void) {
     [self showAdvancedMenu];
 }
 
+- (BOOL)browserRemoteInputControllerSkipVideoByInterval:(NSTimeInterval)interval {
+    if (!self.webview.isVideoPlaying) {
+        return NO;
+    }
+    [self.webview skipPlayingVideoByInterval:interval];
+    return YES;
+}
+
 - (void)browserRemoteInputControllerCheckHoverAtCursorPoint:(CGPoint)point
                                                 completion:(void (^)(BOOL interactive))completion {
     BrowserWebView *webView = self.webview;
@@ -782,6 +794,12 @@ static UIColor *kTextColor(void) {
         [self deactivateTopBarFocusMode];
     }
     [self.tabCoordinator updateTopNavAndWebView];
+}
+
+- (void)webViewDidChangeVideoPlayback:(BrowserWebView *)webView {
+    if (webView == self.webview) {
+        self.remoteInputController.videoPlaying = webView.isVideoPlaying;
+    }
 }
 
 - (void)webViewDidStartLoad:(id)webView {

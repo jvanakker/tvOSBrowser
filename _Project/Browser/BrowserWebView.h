@@ -10,6 +10,7 @@ NS_ASSUME_NONNULL_BEGIN
 - (void)webViewDidStartLoad:(id _Nonnull)webView;
 - (void)webViewDidFinishLoad:(id _Nonnull)webView;
 - (void)webViewDidChangePageFullscreen:(id)webView;
+- (void)webViewDidChangeVideoPlayback:(id)webView;
 - (void)webView:(id _Nonnull)webView didFailLoadWithError:(NSError * _Nonnull)error;
 
 @end
@@ -24,6 +25,7 @@ NS_ASSUME_NONNULL_BEGIN
 @property (nonatomic, readonly, getter=canGoForward) BOOL canGoForward;
 @property (nonatomic, readonly, getter=isLoading) BOOL loading;
 @property (nonatomic, readonly, getter=isPageFullscreen) BOOL pageFullscreen;
+@property (nonatomic, readonly, getter=isVideoPlaying) BOOL videoPlaying;
 @property (nonatomic) BOOL scalesPageToFit;
 
 - (instancetype)initWithUserAgent:(NSString * _Nullable)userAgent
@@ -38,6 +40,7 @@ NS_ASSUME_NONNULL_BEGIN
 - (NSString * _Nonnull)runtimeMediaPreferenceReport;
 - (void)setUserAgent:(NSString * _Nullable)userAgent;
 - (void)pauseAllMediaPlayback;
+- (void)skipPlayingVideoByInterval:(NSTimeInterval)interval;
 
 + (nullable NSData *)cookieDataRepresentation;
 + (NSArray<NSHTTPCookie *> * _Nonnull)allCookies;

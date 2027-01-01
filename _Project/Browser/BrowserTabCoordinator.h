@@ -15,6 +15,7 @@ NS_ASSUME_NONNULL_BEGIN
 
 - (void)browserTabCoordinatorPresentViewController:(UIViewController *)viewController;
 - (void)browserTabCoordinatorUpdateTextFontSize;
+- (void)browserTabCoordinatorDidAttachWebView:(BrowserWebView *)webView;
 - (BOOL)browserTabCoordinatorIsCursorModeEnabled;
 - (BOOL)browserTabCoordinatorIsTabOverviewVisible;
 

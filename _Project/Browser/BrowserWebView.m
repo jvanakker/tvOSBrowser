@@ -455,7 +455,7 @@ static NSString *BrowserYouTubeRequestCaptureScript(void) {
 }
 
 // The user content controller retains its message handler. Keep the web view weak.
-@interface BrowserFullscreenMessageHandler : NSObject
+@interface BrowserPageMessageHandler : NSObject
 @property (nonatomic, weak) BrowserWebView *webView;
 @end
 
@@ -561,6 +561,40 @@ static NSString *BrowserVideoControlsScript(void) {
     return
     @"(function(){"
         "let video = null, timer = null;"
+        "function playingVideo() {"
+            "const fullscreen = document.fullscreenElement;"
+            "let target = null, largest = 0;"
+            "for (const candidate of document.querySelectorAll('video')) {"
+                "if (candidate.paused || candidate.ended || (fullscreen && !fullscreen.contains(candidate))) continue;"
+                "const rect = candidate.getBoundingClientRect();"
+                "const width = Math.min(innerWidth, rect.right) - Math.max(0, rect.left);"
+                "const height = Math.min(innerHeight, rect.bottom) - Math.max(0, rect.top);"
+                "if (width > 0 && height > 0 && width * height > largest) {"
+                    "target = candidate; largest = width * height;"
+                "}"
+            "}"
+            "return target;"
+        "}"
+        "let playing = false;"
+        "function reportPlayback() {"
+            "const next = !!playingVideo();"
+            "if (next === playing) return;"
+            "playing = next;"
+            "window.webkit?.messageHandlers?.browserVideoPlaying?.postMessage(playing);"
+        "}"
+        "for (const name of ['play', 'pause', 'ended', 'emptied', 'fullscreenchange']) {"
+            "document.addEventListener(name, reportPlayback, true);"
+        "}"
+        "window.addEventListener('pageshow', () => { playing = false; reportPlayback(); });"
+        "window.addEventListener('scroll', reportPlayback, true);"
+        "window.__browserSkipVideo = function(seconds) {"
+            "const target = playingVideo();"
+            "if (!target) return;"
+            "const ranges = target.seekable;"
+            "const start = ranges.length ? ranges.start(0) : 0;"
+            "const end = ranges.length ? ranges.end(ranges.length - 1) : target.duration;"
+            "if (Number.isFinite(end)) target.currentTime = Math.max(start, Math.min(end, target.currentTime + seconds));"
+        "};"
         "const captionStyle = document.createElement('style');"
         "captionStyle.textContent = 'video[data-browser-controls]::-webkit-media-text-track-container {"
             "transform:translateY(-86px) !important; }';"
@@ -691,9 +725,11 @@ static void BrowserInstallUserScripts(id configuration, BrowserWebView *webView)
 
     SEL addHandler = NSSelectorFromString(@"addScriptMessageHandler:name:");
     if ([userContentController respondsToSelector:addHandler]) {
-        BrowserFullscreenMessageHandler *handler = [BrowserFullscreenMessageHandler new];
+        BrowserPageMessageHandler *handler = [BrowserPageMessageHandler new];
         handler.webView = webView;
-        ((void (*)(id, SEL, id, id))objc_msgSend)(userContentController, addHandler, handler, @"browserFullscreen");
+        for (NSString *name in @[@"browserFullscreen", @"browserVideoPlaying"]) {
+            ((void (*)(id, SEL, id, id))objc_msgSend)(userContentController, addHandler, handler, name);
+        }
     }
 
     for (NSString *source in @[BrowserYouTubeRequestCaptureScript(), BrowserPageFullscreenScript(), BrowserVideoControlsScript()]) {
@@ -713,17 +749,24 @@ static void BrowserInstallUserScripts(id configuration, BrowserWebView *webView)
 @property (nonatomic, copy) NSString *userAgent;
 @property (nonatomic) BOOL loading;
 @property (nonatomic, readwrite, getter=isPageFullscreen) BOOL pageFullscreen;
+@property (nonatomic, readwrite, getter=isVideoPlaying) BOOL videoPlaying;
 
 @end
 
-@implementation BrowserFullscreenMessageHandler
+@implementation BrowserPageMessageHandler
 
 - (void)userContentController:(id)controller didReceiveScriptMessage:(id)message {
     id frame = ((id (*)(id, SEL))objc_msgSend)(message, NSSelectorFromString(@"frameInfo"));
     id body = ((id (*)(id, SEL))objc_msgSend)(message, NSSelectorFromString(@"body"));
     BOOL mainFrame = ((BOOL (*)(id, SEL))objc_msgSend)(frame, NSSelectorFromString(@"isMainFrame"));
-    if (mainFrame && [body isKindOfClass:NSNumber.class]) {
+    if (!mainFrame || ![body isKindOfClass:NSNumber.class]) {
+        return;
+    }
+    NSString *name = ((id (*)(id, SEL))objc_msgSend)(message, NSSelectorFromString(@"name"));
+    if ([name isEqualToString:@"browserFullscreen"]) {
         self.webView.pageFullscreen = [body boolValue];
+    } else if ([name isEqualToString:@"browserVideoPlaying"]) {
+        self.webView.videoPlaying = [body boolValue];
     }
 }
 
@@ -918,6 +961,11 @@ static void BrowserInstallUserScripts(id configuration, BrowserWebView *webView)
     }];
     BrowserPumpRunLoopUntil(&finished);
     return evaluationResult;
+}
+
+- (void)skipPlayingVideoByInterval:(NSTimeInterval)interval {
+    NSString *script = [NSString stringWithFormat:@"window.__browserSkipVideo?.(%g)", interval];
+    [self evaluateJavaScript:script completion:^(NSString *result) {}];
 }
 
 - (void)pauseAllMediaPlayback {
@@ -1138,8 +1186,19 @@ static void BrowserInstallUserScripts(id configuration, BrowserWebView *webView)
     }
 }
 
+- (void)setVideoPlaying:(BOOL)videoPlaying {
+    if (_videoPlaying == videoPlaying) {
+        return;
+    }
+    _videoPlaying = videoPlaying;
+    if ([self.delegate respondsToSelector:@selector(webViewDidChangeVideoPlayback:)]) {
+        [self.delegate webViewDidChangeVideoPlayback:self];
+    }
+}
+
 - (void)webView:(id)webView didCommitNavigation:(id)navigation {
     self.pageFullscreen = NO;
+    self.videoPlaying = NO;
 }
 
 - (void)webView:(id)webView didStartProvisionalNavigation:(id)navigation {
@@ -1177,6 +1236,7 @@ static void BrowserInstallUserScripts(id configuration, BrowserWebView *webView)
 - (void)webViewWebContentProcessDidTerminate:(id)webView {
     self.loading = NO;
     self.pageFullscreen = NO;
+    self.videoPlaying = NO;
 }
 
 - (NSURLRequest *)requestFromNavigationAction:(id)navigationAction {

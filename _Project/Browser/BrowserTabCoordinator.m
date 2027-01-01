@@ -296,6 +296,7 @@ static CGFloat const kThumbnailStagingOffset = 4096.0;
     [self.activeWebView removeFromSuperview];
     [self.browserContainerView addSubview:self.activeWebView];
     [self updateTopNavAndWebView];
+    [self.host browserTabCoordinatorDidAttachWebView:self.activeWebView];
 
     UIScrollView *scrollView = self.activeWebView.scrollView;
     [scrollView setNeedsLayout];

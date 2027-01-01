@@ -20,6 +20,7 @@ NS_ASSUME_NONNULL_BEGIN
 - (void)browserRemoteInputControllerHandleMenuPress;
 - (void)browserRemoteInputControllerHandlePlayPausePress;
 - (void)browserRemoteInputControllerHandleAdvancedMenuPress;
+- (BOOL)browserRemoteInputControllerSkipVideoByInterval:(NSTimeInterval)interval;
 - (void)browserRemoteInputControllerCheckHoverAtCursorPoint:(CGPoint)point
                                                 completion:(void (^)(BOOL interactive))completion;
 - (void)browserRemoteInputControllerSetWebInteractionEnabled:(BOOL)enabled;
@@ -33,6 +34,7 @@ NS_ASSUME_NONNULL_BEGIN
 @property (nonatomic, readonly) UIPanGestureRecognizer *manualScrollPanRecognizer;
 @property (nonatomic, readonly) UITapGestureRecognizer *playPauseDoubleTapRecognizer;
 @property (nonatomic, readonly, getter=isCursorModeEnabled) BOOL cursorModeEnabled;
+@property (nonatomic, getter=isVideoPlaying) BOOL videoPlaying;
 
 - (instancetype)initWithHost:(id<BrowserRemoteInputControllerHost>)host
                     rootView:(UIView *)rootView NS_DESIGNATED_INITIALIZER;
