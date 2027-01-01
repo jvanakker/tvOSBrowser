@@ -9,6 +9,8 @@ static NSString * const kBrowserWebViewConfigurationClassName = @"WKWebViewConfi
 static NSString * const kBrowserWebsiteDataStoreClassName = @"WKWebsiteDataStore";
 static NSString * const kBrowserUserContentControllerClassName = @"WKUserContentController";
 static NSString * const kBrowserUserScriptClassName = @"WKUserScript";
+static NSString * const kBrowserPageBackgroundKey = @"underPageBackgroundColor";
+static void *BrowserPageBackgroundContext = &BrowserPageBackgroundContext;
 
 static void BrowserEnsureWebKitRuntimeLoaded(void) {
     static dispatch_once_t onceToken;
@@ -827,6 +829,9 @@ static void BrowserInstallUserScripts(id configuration, BrowserWebView *webView)
     runtimeView.frame = self.bounds;
     runtimeView.autoresizingMask = UIViewAutoresizingFlexibleWidth | UIViewAutoresizingFlexibleHeight;
     runtimeView.backgroundColor = UIColor.blackColor;
+    if ([runtimeView respondsToSelector:NSSelectorFromString(kBrowserPageBackgroundKey)]) {
+        [runtimeView addObserver:self forKeyPath:kBrowserPageBackgroundKey options:0 context:BrowserPageBackgroundContext];
+    }
 
     SEL navigationDelegateSelector = NSSelectorFromString(@"setNavigationDelegate:");
     if ([webViewObject respondsToSelector:navigationDelegateSelector]) {
@@ -840,6 +845,32 @@ static void BrowserInstallUserScripts(id configuration, BrowserWebView *webView)
 
     [self addSubview:runtimeView];
     [self setUserAgent:userAgent];
+}
+
+- (void)dealloc {
+    if ([self.runtimeWebView respondsToSelector:NSSelectorFromString(kBrowserPageBackgroundKey)]) {
+        [self.runtimeWebView removeObserver:self forKeyPath:kBrowserPageBackgroundKey context:BrowserPageBackgroundContext];
+    }
+}
+
+- (UIColor *)underPageBackgroundColor {
+    if ([self.runtimeWebView respondsToSelector:NSSelectorFromString(kBrowserPageBackgroundKey)]) {
+        UIColor *color = [self.runtimeWebView valueForKey:kBrowserPageBackgroundKey];
+        if (color != nil) {
+            return color;
+        }
+    }
+    return UIColor.blackColor;
+}
+
+- (void)observeValueForKeyPath:(NSString *)keyPath ofObject:(id)object change:(NSDictionary *)change context:(void *)context {
+    if (context != BrowserPageBackgroundContext) {
+        [super observeValueForKeyPath:keyPath ofObject:object change:change context:context];
+        return;
+    }
+    if ([self.delegate respondsToSelector:@selector(webViewDidChangePageBackgroundColor:)]) {
+        [self.delegate webViewDidChangePageBackgroundColor:self];
+    }
 }
 
 - (void)layoutSubviews {

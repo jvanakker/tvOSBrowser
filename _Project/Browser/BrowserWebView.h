@@ -11,6 +11,7 @@ NS_ASSUME_NONNULL_BEGIN
 - (void)webViewDidFinishLoad:(id _Nonnull)webView;
 - (void)webViewDidChangePageFullscreen:(id)webView;
 - (void)webViewDidChangeVideoPlayback:(id)webView;
+- (void)webViewDidChangePageBackgroundColor:(id)webView;
 - (void)webView:(id _Nonnull)webView didFailLoadWithError:(NSError * _Nonnull)error;
 
 @end
@@ -21,6 +22,7 @@ NS_ASSUME_NONNULL_BEGIN
 @property (nullable, nonatomic, readonly, strong) NSURLRequest *request;
 @property (nullable, nonatomic, readonly, strong) UIScrollView *scrollView;
 @property (nullable, nonatomic, readonly, copy) NSString *title;
+@property (nonatomic, readonly) UIColor *underPageBackgroundColor;
 @property (nonatomic, readonly, getter=canGoBack) BOOL canGoBack;
 @property (nonatomic, readonly, getter=canGoForward) BOOL canGoForward;
 @property (nonatomic, readonly, getter=isLoading) BOOL loading;

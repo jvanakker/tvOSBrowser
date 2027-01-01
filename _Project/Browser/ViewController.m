@@ -570,6 +570,7 @@ static UIColor *kTextColor(void) {
 
 - (void)browserTabCoordinatorDidAttachWebView:(BrowserWebView *)webView {
     self.remoteInputController.videoPlaying = webView.isVideoPlaying;
+    self.browserContainerView.backgroundColor = webView.underPageBackgroundColor;
 }
 
 - (BOOL)browserTabCoordinatorIsCursorModeEnabled {
@@ -784,6 +785,12 @@ static UIColor *kTextColor(void) {
     (void)navigationType;
     [self.tabCoordinator prepareTabForRequest:request webView:webView];
     return YES;
+}
+
+- (void)webViewDidChangePageBackgroundColor:(BrowserWebView *)webView {
+    if (webView == self.webview) {
+        self.browserContainerView.backgroundColor = webView.underPageBackgroundColor;
+    }
 }
 
 - (void)webViewDidChangePageFullscreen:(BrowserWebView *)webView {

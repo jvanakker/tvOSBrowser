@@ -187,7 +187,7 @@ static CGFloat const kThumbnailStagingOffset = 4096.0;
     BrowserWebView *webView = [[BrowserWebView alloc] initWithUserAgent:self.preferencesStore.userAgent
                                             allowsInlineMediaPlayback:YES];
     webView.autoresizingMask = UIViewAutoresizingFlexibleWidth | UIViewAutoresizingFlexibleHeight;
-    webView.clipsToBounds = YES;
+    webView.clipsToBounds = NO;
     webView.delegate = self.webViewDelegate;
     webView.layoutMargins = UIEdgeInsetsZero;
     webView.opaque = NO;
