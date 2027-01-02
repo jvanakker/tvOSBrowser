@@ -37,6 +37,7 @@ static NSString *BrowserNativePlayerPressPhaseString(UIPressPhase phase) {
 @property (nonatomic, copy) NSDictionary<NSString *, NSString *> *requestHeaders;
 @property (nonatomic, copy) NSArray<NSHTTPCookie *> *requestCookies;
 @property (nonatomic, strong) BrowserNativeVideoAssetLoader *assetLoader;
+@property (nonatomic) BOOL didSelectInitialSubtitles;
 
 @end
 
@@ -93,10 +94,16 @@ static NSString *BrowserNativePlayerPressPhaseString(UIPressPhase phase) {
         [self.assetLoader attachToAsset:asset];
         playerItem = [AVPlayerItem playerItemWithAsset:asset];
         [self log:@"using request headers %@ cookies=%lu", self.requestHeaders, (unsigned long)self.requestCookies.count];
+    } else if ([self.videoURL.pathExtension.lowercaseString isEqualToString:@"m3u8"]) {
+        self.assetLoader = [[BrowserNativeVideoAssetLoader alloc] initWithRequestHeaders:nil cookies:nil];
+        AVURLAsset *asset = [AVURLAsset URLAssetWithURL:[self.assetLoader assetURLForHLSPlaybackURL:self.videoURL subtitleTracks:self.subtitleTracks] options:nil];
+        [self.assetLoader attachToAsset:asset];
+        playerItem = [AVPlayerItem playerItemWithAsset:asset];
     } else {
         playerItem = [AVPlayerItem playerItemWithURL:self.videoURL];
     }
     self.player = [AVPlayer playerWithPlayerItem:playerItem];
+    [self preferActiveSubtitleLanguage];
     [self log:@"created player url=%@", self.videoURL.absoluteString ?: @""];
 
     [[NSNotificationCenter defaultCenter] addObserver:self
@@ -188,6 +195,38 @@ static NSString *BrowserNativePlayerPressPhaseString(UIPressPhase phase) {
     [self dismissViewControllerAnimated:YES completion:nil];
 }
 
+- (NSDictionary *)activeSubtitleTrack {
+    for (NSDictionary *track in self.subtitleTracks) {
+        if ([track[@"active"] respondsToSelector:@selector(boolValue)] && [track[@"active"] boolValue]) {
+            return track;
+        }
+    }
+    return nil;
+}
+
+// Keep the subtitles that were showing on the page. tvOS otherwise picks the language used last.
+- (void)preferActiveSubtitleLanguage {
+    NSString *language = [self activeSubtitleTrack][@"language"];
+    if (![language isKindOfClass:[NSString class]] || language.length == 0) {
+        return;
+    }
+    AVPlayerMediaSelectionCriteria *criteria = [[AVPlayerMediaSelectionCriteria alloc] initWithPreferredLanguages:@[language]
+                                                                                     preferredMediaCharacteristics:nil];
+    [self.player setMediaSelectionCriteria:criteria forMediaCharacteristic:AVMediaCharacteristicLegible];
+}
+
+- (void)selectActiveSubtitles {
+    if (self.didSelectInitialSubtitles || [self activeSubtitleTrack] == nil) {
+        return;
+    }
+    // The page's active track is the default in the corrected playlist.
+    AVMediaSelectionGroup *group = [self.player.currentItem.asset mediaSelectionGroupForMediaCharacteristic:AVMediaCharacteristicLegible];
+    if (group.defaultOption != nil) {
+        [self.player.currentItem selectMediaOption:group.defaultOption inMediaSelectionGroup:group];
+        [self log:@"selected page subtitles %@", group.defaultOption.displayName];
+    }
+}
+
 - (void)handlePlayerItemFailedToPlayToEndTime:(NSNotification *)notification {
     NSError *error = notification.userInfo[AVPlayerItemFailedToPlayToEndTimeErrorKey];
     [self log:@"failedToPlayToEnd error=%@", error];
@@ -215,6 +254,7 @@ static NSString *BrowserNativePlayerPressPhaseString(UIPressPhase phase) {
                  CMTimeGetSeconds(self.player.currentItem.duration),
                  self.player.currentItem.isPlaybackLikelyToKeepUp,
                  self.player.currentItem.isPlaybackBufferEmpty];
+                [self selectActiveSubtitles];
                 break;
             case AVPlayerItemStatusFailed:
                 [self log:@"item status=failed error=%@", self.player.currentItem.error];
@@ -235,6 +275,9 @@ static NSString *BrowserNativePlayerPressPhaseString(UIPressPhase phase) {
                     break;
                 case AVPlayerTimeControlStatusPlaying:
                     status = @"playing";
+                    // Select once more, in case the system changed it while the player opened.
+                    [self selectActiveSubtitles];
+                    self.didSelectInitialSubtitles = YES;
                     break;
             }
             [self log:@"timeControlStatus=%@ reason=%@", status, self.player.reasonForWaitingToPlay ?: @""];

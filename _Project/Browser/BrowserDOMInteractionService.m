@@ -756,6 +756,39 @@ static NSString * const kClickScript =
     return lastVideoInfo;
 }
 
+- (NSArray<NSDictionary *> *)subtitleTracksInWebView:(BrowserWebView *)webView {
+    NSString *result = [webView stringByEvaluatingJavaScriptFromString:
+        @"(function() {"
+            "var tracks = [];"
+            "function add(src, label, language, active) {"
+                "try { src = new URL(src, document.baseURI).href; } catch (error) { return; }"
+                "if (!/^https?:/i.test(src) || tracks.some(function(track) { return track.src === src; })) { return; }"
+                "label = String(label || '');"
+                "language = String(language || (/^[a-z]{2,3}(-[a-z0-9]+)*$/i.test(label) ? label : ''));"
+                "tracks.push({ src: src, label: label, language: language, active: !!active });"
+            "}"
+            "var video = Array.prototype.slice.call(document.querySelectorAll('video')).sort(function(a, b) {"
+                "return b.offsetWidth * b.offsetHeight - a.offsetWidth * a.offsetHeight;"
+            "})[0];"
+            "if (!video) { return JSON.stringify({ tracks: tracks }); }"
+            "Array.prototype.forEach.call(video.querySelectorAll('track'), function(element) {"
+                "if (!/^(subtitles|captions)$/.test(element.kind) || !element.src) { return; }"
+                "add(element.src, element.label, element.srclang, element.track && element.track.mode === 'showing');"
+            "});"
+            // JW Player keeps its subtitle files in its own playlist instead of <track> elements.
+            "try {"
+                "var container = video.closest('.jwplayer');"
+                "var player = container && window.jwplayer ? window.jwplayer(container.id) : null;"
+                "var files = player ? (player.getPlaylistItem().tracks || []).filter(function(track) { return !track.kind || /^(subtitles|captions)$/.test(track.kind); }) : [];"
+                "var selected = player ? (player.getCaptionsList()[player.getCurrentCaptions()] || {}) : {};"
+                "files.forEach(function(track) { add(track.file, track.label, track.language, selected.id !== 'off' && selected.label === track.label); });"
+            "} catch (error) {}"
+            "return JSON.stringify({ tracks: tracks });"
+        "})();"];
+    NSArray *tracks = [self JSONObjectFromJavaScriptString:result][@"tracks"];
+    return [tracks isKindOfClass:[NSArray class]] ? tracks : @[];
+}
+
 - (NSDictionary *)JSONObjectFromJavaScriptString:(NSString *)string {
     if (string.length == 0) {
         return nil;

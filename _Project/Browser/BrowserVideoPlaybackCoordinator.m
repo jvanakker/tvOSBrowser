@@ -188,12 +188,14 @@ static BOOL const kBrowserYouTubeNativeExtractionEnabled = NO;
         return;
     }
 
+    NSArray<NSDictionary *> *subtitleTracks = [self.domInteractionService subtitleTracksInWebView:self.host.browserWebView];
     [self.host.browserWebView pauseAllMediaPlayback];
 
     BrowserNativeVideoPlayerViewController *playerViewController = [[BrowserNativeVideoPlayerViewController alloc] initWithURL:URL
                                                                                                                           title:title
                                                                                                                   requestHeaders:requestHeaders
                                                                                                                          cookies:cookies];
+    playerViewController.subtitleTracks = subtitleTracks;
     [self.host browserPresentViewController:playerViewController];
 }
 

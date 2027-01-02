@@ -21,6 +21,8 @@ NS_ASSUME_NONNULL_BEGIN
                     completion:(void (^)(BOOL interactive))completion;
 - (void)clickElementAtDOMPoint:(CGPoint)point webView:(BrowserWebView *)webView;
 - (NSString *)javaScriptEscapedString:(NSString *)string;
+// Subtitle files offered by the page's main video: {src, label, language, active}.
+- (NSArray<NSDictionary *> *)subtitleTracksInWebView:(BrowserWebView *)webView;
 - (NSDictionary *)videoInfoAtDOMPoint:(CGPoint)point
                                webView:(BrowserWebView *)webView;
 - (NSDictionary *)linkInfoAtDOMPoint:(CGPoint)point

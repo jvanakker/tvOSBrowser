@@ -10,6 +10,9 @@ NS_ASSUME_NONNULL_BEGIN
              requestHeaders:(nullable NSDictionary<NSString *, NSString *> *)requestHeaders
                     cookies:(nullable NSArray<NSHTTPCookie *> *)cookies NS_DESIGNATED_INITIALIZER;
 
+// Subtitle files the page offers next to the video: {src, label, language, active}. Set before presenting.
+@property (nonatomic, copy, nullable) NSArray<NSDictionary *> *subtitleTracks;
+
 - (instancetype)initWithNibName:(nullable NSString *)nibNameOrNil bundle:(nullable NSBundle *)nibBundleOrNil NS_UNAVAILABLE;
 - (instancetype)initWithCoder:(NSCoder *)coder NS_UNAVAILABLE;
 
