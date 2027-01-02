@@ -785,8 +785,30 @@ static NSString * const kClickScript =
             "} catch (error) {}"
             "return JSON.stringify({ tracks: tracks });"
         "})();"];
-    NSArray *tracks = [self JSONObjectFromJavaScriptString:result][@"tracks"];
-    return [tracks isKindOfClass:[NSArray class]] ? tracks : @[];
+    // The page can change what the script returns, so check every value again here.
+    NSDictionary *response = [self JSONObjectFromJavaScriptString:result];
+    NSArray *candidates = [response isKindOfClass:[NSDictionary class]] ? response[@"tracks"] : nil;
+    NSMutableArray<NSDictionary *> *tracks = [NSMutableArray array];
+    if (![candidates isKindOfClass:[NSArray class]]) {
+        return tracks;
+    }
+    for (NSDictionary *candidate in candidates) {
+        if (![candidate isKindOfClass:[NSDictionary class]] || ![candidate[@"src"] isKindOfClass:[NSString class]]) {
+            continue;
+        }
+        NSString *scheme = [NSURL URLWithString:candidate[@"src"]].scheme.lowercaseString;
+        if (![scheme isEqualToString:@"http"] && ![scheme isEqualToString:@"https"]) {
+            continue;
+        }
+        NSString *label = [candidate[@"label"] isKindOfClass:[NSString class]] ? candidate[@"label"] : @"";
+        NSString *language = [candidate[@"language"] isKindOfClass:[NSString class]] ? candidate[@"language"] : @"";
+        BOOL active = [candidate[@"active"] isKindOfClass:[NSNumber class]] && [candidate[@"active"] boolValue];
+        [tracks addObject:@{ @"src": candidate[@"src"], @"label": label, @"language": language, @"active": @(active) }];
+        if (tracks.count == 100) {
+            break;
+        }
+    }
+    return tracks;
 }
 
 - (NSDictionary *)JSONObjectFromJavaScriptString:(NSString *)string {
